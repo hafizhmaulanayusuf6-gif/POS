@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { formatIdr, formatJakartaDateTime, formatNumber } from '@/lib/format';
+import { usePreferencesStore } from '@/stores/preferencesStore';
 import type { CreateSaleResult } from '@/types/database.types';
 
 interface SaleReceiptDialogProps {
@@ -23,6 +24,9 @@ export function SaleReceiptDialog({
   onNewTransaction,
   mode = 'checkout',
 }: SaleReceiptDialogProps) {
+  const showCashierName = usePreferencesStore((state) => state.receiptShowCashierName);
+  const showFooterNote = usePreferencesStore((state) => state.receiptShowFooterNote);
+
   if (!receipt) return null;
 
   const isReprint = mode === 'reprint';
@@ -82,10 +86,12 @@ export function SaleReceiptDialog({
               <dt className="text-ink-muted">Pelanggan</dt>
               <dd className="text-right">{receipt.member?.name ?? 'Pembeli umum'}</dd>
             </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-ink-muted">Kasir</dt>
-              <dd className="text-right">{receipt.cashier_name}</dd>
-            </div>
+            {showCashierName && (
+              <div className="flex justify-between gap-2">
+                <dt className="text-ink-muted">Kasir</dt>
+                <dd className="text-right">{receipt.cashier_name}</dd>
+              </div>
+            )}
           </dl>
 
           <hr className="my-3 border-t border-dashed border-border-strong/70" />
@@ -125,8 +131,14 @@ export function SaleReceiptDialog({
             </div>
           </dl>
 
-          <hr className="my-3 border-t border-dashed border-border-strong/70" />
-          <p className="text-center text-[11px] text-ink-muted">Terima kasih telah berbelanja.</p>
+          {showFooterNote && (
+            <>
+              <hr className="my-3 border-t border-dashed border-border-strong/70" />
+              <p className="text-center text-[11px] text-ink-muted">
+                Terima kasih telah berbelanja.
+              </p>
+            </>
+          )}
         </div>
 
         <DialogFooter>

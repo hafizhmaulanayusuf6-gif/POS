@@ -25,7 +25,7 @@ const ORDERS_PAGE_SIZE = 5;
 interface MemberDetailDialogProps {
   member: MemberWithOrderCount | null;
   onOpenChange: (open: boolean) => void;
-  onEdit: (member: MemberWithOrderCount) => void;
+  onEdit?: (member: MemberWithOrderCount) => void;
 }
 
 export function MemberDetailDialog({
@@ -216,15 +216,17 @@ export function MemberDetailDialog({
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Tutup
               </Button>
-              <Button
-                onClick={() => {
-                  onOpenChange(false);
-                  onEdit(member);
-                }}
-              >
-                <Pencil className="size-4" aria-hidden="true" />
-                <span>Edit Member</span>
-              </Button>
+              {onEdit && (
+                <Button
+                  onClick={() => {
+                    onOpenChange(false);
+                    onEdit(member);
+                  }}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                  <span>Edit Member</span>
+                </Button>
+              )}
             </DialogFooter>
           </>
         )}

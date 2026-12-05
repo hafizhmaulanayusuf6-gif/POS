@@ -8,6 +8,7 @@ export interface DailySalesPoint {
   shortDate: string;
   fullDate: string;
   total: number;
+  transactionCount?: number;
 }
 
 export interface OrderLineItem {

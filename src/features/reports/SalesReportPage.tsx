@@ -10,11 +10,10 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CalendarDays, Download, Package, ReceiptText } from 'lucide-react';
+import { CalendarDays, Package, ReceiptText } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { StateCard } from '@/components/shared/StateCard';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -26,8 +25,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ReportExportActions } from '@/features/reports/ReportExportActions';
 import { useSalesReportQuery } from '@/features/reports/useReports';
-import { buildSalesReportCsv, downloadCsvFile } from '@/lib/csvExport';
+import { buildSalesCsvFilename, buildSalesReportCsv, exportToCsv } from '@/lib/csvExport';
+import {
+  buildSalesExcelFilename,
+  buildSalesReportWorkbookBuffer,
+  downloadXlsxBuffer,
+} from '@/lib/excelExport';
+import { copyReportToClipboard, formatSalesReportForWhatsapp } from '@/lib/whatsappReport';
 import {
   getJakartaDateKey,
   resolveJakartaPeriod,
@@ -52,6 +58,16 @@ export function SalesReportPage() {
   const [customStart, setCustomStart] = React.useState(todayWib);
   const [customEnd, setCustomEnd] = React.useState(todayWib);
   const [chartMetric, setChartMetric] = React.useState<'revenue' | 'transactions'>('revenue');
+  const [isExportingExcel, setIsExportingExcel] = React.useState(false);
+  const [isCopyingWhatsapp, setIsCopyingWhatsapp] = React.useState(false);
+  const [copiedRecently, setCopiedRecently] = React.useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const activeRange = React.useMemo(
     () =>
@@ -65,16 +81,88 @@ export function SalesReportPage() {
   const reportQuery = useSalesReportQuery(activeRange);
   const report = reportQuery.data;
 
+  function getFilterSummaryText(): string {
+    const presetLabel =
+      PRESET_OPTIONS.find((opt) => opt.value === preset)?.label ?? 'Periode terpilih';
+    return `Preset: ${presetLabel}`;
+  }
+
   function handleExportCsv() {
     if (!report || report.transactions.length === 0) return;
     const csv = buildSalesReportCsv(report.transactions);
-    const filename = `ziemarket-laporan-penjualan-${report.range.startDate}-sd-${report.range.endDate}.csv`;
-    downloadCsvFile(csv, filename);
+    const filename = buildSalesCsvFilename(todayWib);
+    exportToCsv(csv, filename);
+    const countLabel = formatNumber(report.transactions.length);
     addToast({
       title: 'Laporan CSV diunduh',
-      description: `${formatNumber(report.transactions.length)} transaksi diekspor ke ${filename}.`,
+      description:
+        report.transactions.length >= 100
+          ? `Seluruh ${countLabel} transaksi hasil filter disertakan ke ${filename}.`
+          : `${countLabel} transaksi diekspor ke ${filename}.`,
       variant: 'success',
     });
+  }
+
+  async function handleExportExcel() {
+    if (!report || report.transactions.length === 0 || isExportingExcel) return;
+    setIsExportingExcel(true);
+    try {
+      const filename = buildSalesExcelFilename(report.range.startDate, report.range.endDate);
+      const buffer = await buildSalesReportWorkbookBuffer(report, {
+        filterSummary: getFilterSummaryText(),
+      });
+      downloadXlsxBuffer(buffer, filename);
+      const countLabel = formatNumber(report.transactions.length);
+      addToast({
+        title: 'Laporan Excel diunduh',
+        description:
+          report.transactions.length >= 100
+            ? `Seluruh ${countLabel} transaksi hasil filter disertakan ke ${filename}.`
+            : `${countLabel} transaksi diekspor ke ${filename}.`,
+        variant: 'success',
+      });
+    } catch (error) {
+      addToast({
+        title: 'Gagal mengekspor Excel',
+        description:
+          error instanceof Error ? error.message : 'Terjadi kendala saat membuat file .xlsx.',
+        variant: 'danger',
+      });
+    } finally {
+      setIsExportingExcel(false);
+    }
+  }
+
+  async function handleCopyWhatsapp() {
+    if (!report || report.transactions.length === 0 || isCopyingWhatsapp) return;
+    setIsCopyingWhatsapp(true);
+    try {
+      const text = formatSalesReportForWhatsapp(report, {
+        filterSummary: getFilterSummaryText(),
+      });
+      const result = await copyReportToClipboard(text);
+      if (result.ok) {
+        setCopiedRecently(true);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => setCopiedRecently(false), 2000);
+        addToast({
+          title: 'Laporan berhasil disalin. Silakan paste ke WhatsApp.',
+          description:
+            report.transactions.length >= 100
+              ? `Ringkasan dari seluruh ${formatNumber(report.transactions.length)} transaksi hasil filter disertakan.`
+              : `Ringkasan ${formatNumber(report.transactions.length)} transaksi siap ditempel.`,
+          variant: 'success',
+        });
+      } else {
+        addToast({
+          title: 'Gagal menyalin laporan',
+          description: result.error ?? 'Clipboard tidak tersedia pada browser ini.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setIsCopyingWhatsapp(false);
+    }
   }
 
   return (
@@ -91,14 +179,15 @@ export function SalesReportPage() {
           </span>
         }
         actions={
-          <Button
-            variant="primary"
+          <ReportExportActions
             disabled={reportQuery.isLoading || !report || report.transactions.length === 0}
-            onClick={handleExportCsv}
-          >
-            <Download className="size-4" aria-hidden="true" />
-            <span>Ekspor CSV</span>
-          </Button>
+            isExportingExcel={isExportingExcel}
+            isCopyingWhatsapp={isCopyingWhatsapp}
+            copiedRecently={copiedRecently}
+            onExportExcel={() => void handleExportExcel()}
+            onExportCsv={handleExportCsv}
+            onCopyWhatsapp={() => void handleCopyWhatsapp()}
+          />
         }
       />
 
@@ -128,29 +217,33 @@ export function SalesReportPage() {
           </div>
 
           {preset === 'custom' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="report-start-date" className="text-xs font-medium text-ink-muted">
-                Dari
-              </label>
-              <Input
-                id="report-start-date"
-                type="date"
-                value={customStart}
-                max={customEnd}
-                onChange={(event) => setCustomStart(event.target.value)}
-                className="w-40 sm:min-h-[38px] text-xs sm:text-sm"
-              />
-              <label htmlFor="report-end-date" className="text-xs font-medium text-ink-muted">
-                Sampai
-              </label>
-              <Input
-                id="report-end-date"
-                type="date"
-                value={customEnd}
-                min={customStart}
-                onChange={(event) => setCustomEnd(event.target.value)}
-                className="w-40 sm:min-h-[38px] text-xs sm:text-sm"
-              />
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <div className="flex items-center gap-2">
+                <label htmlFor="report-start-date" className="w-14 shrink-0 text-xs font-medium text-ink-muted sm:w-auto">
+                  Dari
+                </label>
+                <Input
+                  id="report-start-date"
+                  type="date"
+                  value={customStart}
+                  max={customEnd}
+                  onChange={(event) => setCustomStart(event.target.value)}
+                  className="min-w-0 flex-1 sm:w-40 sm:flex-none sm:min-h-[38px] text-xs sm:text-sm"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <label htmlFor="report-end-date" className="w-14 shrink-0 text-xs font-medium text-ink-muted sm:w-auto">
+                  Sampai
+                </label>
+                <Input
+                  id="report-end-date"
+                  type="date"
+                  value={customEnd}
+                  min={customStart}
+                  onChange={(event) => setCustomEnd(event.target.value)}
+                  className="min-w-0 flex-1 sm:w-40 sm:flex-none sm:min-h-[38px] text-xs sm:text-sm"
+                />
+              </div>
             </div>
           )}
         </div>

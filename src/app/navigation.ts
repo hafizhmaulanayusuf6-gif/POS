@@ -4,6 +4,7 @@ import {
   History,
   LayoutDashboard,
   Package,
+  Settings,
   ShoppingCart,
   Tag,
   UserCog,
@@ -18,7 +19,7 @@ export interface NavItem {
   label: string;
   shortLabel: string;
   path: string;
-  group: 'Ringkasan' | 'Transaksi' | 'Master Data' | 'Laporan';
+  group: 'Ringkasan' | 'Transaksi' | 'Master Data' | 'Laporan' | 'Sistem';
   icon: LucideIcon;
   roles: UserRole[];
   status: 'ready' | 'phase3';
@@ -133,7 +134,7 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Master Data',
     icon: UserCog,
     roles: ['admin'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Manajemen akun Admin dan Kasir secara aman melalui Supabase Auth Edge Function.',
     supabaseTargets: ['profiles', 'Edge Function: manage-users'],
     preservedRules: [
@@ -165,8 +166,8 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Laporan',
     icon: Boxes,
     roles: ['admin'],
-    status: 'phase3',
-    description: 'Analisis stok produk per kategori dan ketersediaan lengkap dengan potensi nilai stok.',
+    status: 'ready',
+    description: 'Analisis stok produk per kategori dan ketersediaan lengkap dengan estimasi nilai persediaan dan ekspor Excel (.xlsx).',
     supabaseTargets: ['products', 'categories', 'ExcelJS'],
     preservedRules: [
       'Potensi nilai stok dihitung dari SUM(price * stock) berdasarkan harga jual saat ini.',
@@ -181,12 +182,28 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Laporan',
     icon: FileSpreadsheet,
     roles: ['admin'],
-    status: 'phase3',
-    description: 'Ringkasan aktivitas belanja tiap member beserta status keanggotaan dan ekspor Excel/CSV.',
+    status: 'ready',
+    description: 'Ringkasan aktivitas belanja tiap member berdasarkan snapshot transaksi historis dan ekspor Excel (.xlsx).',
     supabaseTargets: ['members', 'orders', 'ExcelJS'],
     preservedRules: [
       'Kartu ringkasan menampilkan kondisi keseluruhan member (total, aktif, nonaktif, pernah bertransaksi).',
       'Tabel memuat jumlah transaksi dan total belanja tiap member.',
+    ],
+  },
+  {
+    id: 'settings',
+    label: 'Pengaturan',
+    shortLabel: 'Pengaturan',
+    path: '/settings',
+    group: 'Sistem',
+    icon: Settings,
+    roles: ['admin'],
+    status: 'ready',
+    description: 'Profil pengguna aktif, preferensi cetak struk perangkat, dan informasi konfigurasi operasional.',
+    supabaseTargets: ['profiles (UPDATE name)'],
+    preservedRules: [
+      'Perubahan profil mandiri hanya mengizinkan kolom name melalui GRANT dan RLS.',
+      'Pengaturan sensitif dan kredensial backend tidak pernah ditampilkan pada UI.',
     ],
   },
 ];
@@ -196,6 +213,7 @@ export const NAV_GROUPS: Array<NavItem['group']> = [
   'Transaksi',
   'Master Data',
   'Laporan',
+  'Sistem',
 ];
 
 export function getNavItemsForRole(role: UserRole): NavItem[] {
@@ -203,5 +221,8 @@ export function getNavItemsForRole(role: UserRole): NavItem[] {
 }
 
 export function getNavItemByPath(pathname: string): NavItem | undefined {
+  if (pathname === '/reports/transactions') {
+    return NAV_ITEMS.find((item) => item.path === '/reports');
+  }
   return NAV_ITEMS.find((item) => item.path === pathname);
 }

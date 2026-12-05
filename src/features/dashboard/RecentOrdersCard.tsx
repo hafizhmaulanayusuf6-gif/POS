@@ -109,6 +109,7 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="pl-5 pr-3">Nomor Invoice</TableHead>
                       <TableHead className="px-3">Waktu (WIB)</TableHead>
+                      <TableHead className="px-3">Kasir</TableHead>
                       <TableHead className="px-3">Pelanggan</TableHead>
                       <TableHead className="px-3 text-right">Total Belanja</TableHead>
                       <TableHead className="pl-3 pr-5 text-right">Struk</TableHead>
@@ -123,7 +124,10 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
                         <TableCell className="px-3 font-mono text-xs text-ink-muted whitespace-nowrap tabular-nums">
                           {formatJakartaDateTime(order.createdAt)}
                         </TableCell>
-                        <TableCell className="px-3 max-w-[155px] truncate">
+                        <TableCell className="px-3 max-w-[120px] truncate text-xs text-ink-muted">
+                          {order.cashierName}
+                        </TableCell>
+                        <TableCell className="px-3 max-w-[140px] truncate">
                           {order.customerName ?? 'Pembeli umum'}
                         </TableCell>
                         <TableCell className="px-3 text-right font-mono font-semibold text-ink whitespace-nowrap tabular-nums">
@@ -157,7 +161,7 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
                           {order.invoiceNumber}
                         </p>
                         <p className="mt-0.5 text-xs text-ink-muted">
-                          {order.customerName ?? 'Pembeli umum'} ·{' '}
+                          {order.customerName ?? 'Pembeli umum'} · Kasir {order.cashierName} ·{' '}
                           <span className="font-mono tabular-nums">
                             {formatJakartaDateTime(order.createdAt)}
                           </span>

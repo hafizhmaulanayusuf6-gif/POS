@@ -1,55 +1,61 @@
 # ZieMarket: Implementation Roadmap
 
-## Phase 0 : Source Inspection & Architectural Blueprint (Current Execution)
-- [x] Inspect read-only Laravel 12 snapshot (`project_app-laravel_fileconcat.md`) across migrations, models, controllers, middleware, routes, exports, and Blade views.
-- [x] Document verified existing business rules, discovered bugs, and intentional improvements.
-- [x] Establish visual identity and verified WCAG AA color tokens (`DESIGN.md`).
-- [x] Author `PROJECT_BLUEPRINT.md`, `DATABASE_SCHEMA.md`, `SECURITY_AND_RLS.md`, `UI_UX_GUIDELINES.md`, and `IMPLEMENTATION_ROADMAP.md`.
+## Phase 0 : Source Inspection & Architectural Blueprint (Selesai)
+- [x] Inspeksi snapshot read-only Laravel 12 (`project_app-laravel_fileconcat.md`) mencakup migration, model, controller, middleware, route, export, dan Blade views.
+- [x] Dokumentasi aturan bisnis, temuan bug lama, dan keputusan arsitektur (`PROJECT_BLUEPRINT.md`, `DATABASE_SCHEMA.md`, `SECURITY_AND_RLS.md`, `UI_UX_GUIDELINES.md`, `DESIGN.md`).
 
-## Phase 1 : Project Foundation & Responsive Dashboard Shell (Current Execution)
-- [x] Initialize React 19 + TypeScript + Vite + Tailwind CSS v4 directly in workspace root (`d:\POS`).
-- [x] Configure shadcn/ui conventions, Radix UI primitives (`Dialog`, `DropdownMenu`, `Tooltip`), Lucide icons, React Router, TanStack Query, Zustand, React Hook Form, Zod, Recharts, and Supabase client scaffold.
-- [x] Centralize design tokens (`Plus Jakarta Sans` + `IBM Plex Mono`, warm alabaster & deep emerald palette) and accessible base styles.
-- [x] Build responsive Application Shell: collapsible desktop sidebar, topbar with breadcrumbs & profile/preview-role menu, tablet/mobile accessible drawer, and mobile bottom navigation.
-- [x] Build polished ZieMarket Dashboard with clearly labeled Phase 1 preview data, interactive state switcher (`Data Pratinjau`, `Memuat`, `Kosong`, `Gagal Muat`), 7-day Recharts sales bar chart, Out-of-Stock alert panel, Recent Transactions ledger with interactive Receipt Preview dialog, and Top Products ranking.
-- [x] Build honest Phase 3 roadmap destination pages for upcoming modules (zero dead links).
-- [x] Configure SPA deployment fallbacks (`vercel.json`, `public/_redirects`) and `.env.example`.
-- [x] Verify dev server, responsive layouts (`1440px`, `1024px`, `768px`, `390px`, `360px`), keyboard/click-through QA, Vitest unit tests, and production `vite build`.
+## Phase 1 : Project Foundation & Responsive Shell (Selesai)
+- [x] Inisialisasi React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + shadcn/ui + Radix UI + React Router 7 + TanStack Query 5 + Zustand 5 + React Hook Form + Zod + Recharts + Supabase JS.
+- [x] Application shell responsif (desktop collapsible sidebar, topbar breadcrumb & menu akun, tablet/mobile Sheet drawer, mobile bottom navigation).
+- [x] Konfigurasi SPA fallback (`vercel.json`, `public/_redirects`) dan `.env.example`.
 
----
+## Phase 2 : Supabase Database, RLS, Storage, RPC & Edge Function (Selesai & Applied ke Cloud)
+- [x] 10 migration SQL terurut diterapkan ke Supabase Cloud `ziemarket-dev` (`pjqqnjducyfqftimlxxd`):
+  - Tabel: `profiles`, `categories`, `products`, `members`, `orders`, `order_items`, `inventory_movements`.
+  - Trigger auto-provisioning profil (`kasir` default, mengabaikan `metadata.role`), sinkronisasi email, serta proteksi self-promotion & last-admin concurrent-safe (`pg_advisory_xact_lock`).
+  - Least-privilege grants + RLS policies pada seluruh 7 tabel.
+  - Bucket Storage `product-images` (public read, admin-only write, 2 MB, JPEG/PNG/WEBP).
+  - RPC `public.create_sale()` (atomik, row locking `ORDER BY id ASC FOR UPDATE`, cashier-scoped idempotency + SHA-256 fingerprint, invoice `INV-YYYYMMDD-00001` WIB) dan `public.adjust_product_stock()`.
+- [x] Edge Function `manage-users` deployed (`ACTIVE`, `verify_jwt = true`) dan lulus 8 skenario uji live Cloud.
+- [x] Akun Admin pertama dibuat via `supabase/bootstrap/promote_first_admin.sql` dan proteksi Admin terakhir terverifikasi via `verify_last_admin_protection.sql`.
+- [x] Suite pengujian database & integrasi Cloud diperbarui (`profiles.test.sql`, `rls.test.sql`, `inventory_and_storage.test.sql`, `verify-storage.mjs`, `checkout_concurrency.mjs`, `cleanup_concurrency_test.sql`, `docs/CLOUD_DATABASE_TESTING.md`).
 
-## Phase 2 : Supabase Database, RLS, Storage & Checkout RPC (Completed: Artifacts & Static/Unit Validation)
-- [x] Author 10 ordered version-controlled SQL migrations in `supabase/migrations/`:
-  - Tables: `profiles`, `categories`, `products`, `members`, `orders` (with `cashier_id`, `idempotency_key`, `request_fingerprint`), `order_items`, `inventory_movements`.
-  - Auth auto-provisioning trigger (`on_auth_user_created`, enforces `'kasir'` default, ignores client `user_metadata.role`) and email sync trigger.
-  - Role helper functions (`current_user_role`, `is_admin`, `is_staff`) with `SECURITY DEFINER` and `SET search_path = ''`.
-  - Profile protection & concurrent-safe last-admin trigger (`guard_profile_mutations` with `pg_advisory_xact_lock`).
-  - Explicit least-privilege table/column grants and RLS policies across all 7 tables.
-  - `product-images` public-read Storage bucket (2 MB, JPEG/PNG/WEBP) + admin-only write policies on `storage.objects`.
-  - `public.create_sale()` atomic checkout RPC (deterministic `FOR UPDATE` locking, BIGINT overflow guard, cashier-scoped idempotency + SHA-256 fingerprint conflict check, `INV-YYYYMMDD-00001` Asia/Jakarta invoice generation) and `public.adjust_product_stock()` admin stock RPC.
-- [x] Implement `supabase/functions/manage-users/index.ts` Edge Function with JWT + DB admin role verification and server-side service-role isolation.
-- [x] Create `supabase/bootstrap/promote_first_admin.sql`, `supabase/config.toml`, `supabase/seed.sql`, and SQL + concurrency test suites in `supabase/tests/database/`.
-- [x] Add provisional `src/types/database.types.ts`, typed Supabase client, env validation, centralized error translator, and service wrappers (`checkoutService`, `stockService`, `userManagementService`, `storageService`).
-- [x] Document full local setup, bootstrap, testing, and hosted manual configuration in `docs/SUPABASE_SETUP.md`.
-- [ ] **Pending Local Runtime Verification** (requires Docker + Supabase CLI on host): run `supabase start`, `supabase db reset`, execute all 5 SQL test files + `checkout_concurrency.mjs`, test `manage-users` locally, and regenerate `src/types/database.types.ts` via `supabase gen types typescript --local`.
+## Phase 3 : Authentication & Access Control (Selesai)
+- [x] Halaman `/login` berbasis React Hook Form + Zod (tanpa registrasi publik).
+- [x] `AuthProvider`, `useAuth`, persistent session, pemulihan refresh, listener `onAuthStateChange` tanpa race condition, deteksi session expired, dan logout bersih.
+- [x] Proteksi route (`RequireAuth`, `PublicOnlyRoute`, `RequireRole`) dan navigasi berbasis peran (`admin` -> `/`, `kasir` -> `/cashier`).
 
----
+## Phase 4 : Product & Category Management (Selesai)
+- [x] Halaman `/categories` (CRUD, pencarian, jumlah produk per kategori, pagination, proteksi duplikat `23505` dan FK `23503`).
+- [x] Halaman `/products` (CRUD sesuai schema aktual, pencarian, filter kategori & stok, detail produk, pagination, proteksi FK `23503`).
+- [x] Integrasi Supabase Storage `product-images` (validasi MIME & 2 MB, preview, anti file yatim, hapus gambar lama tak terpakai pasca commit DB).
+- [x] Seluruh mutasi stok melalui RPC `public.adjust_product_stock()` (stok awal opsional & dialog **Sesuaikan Stok**).
 
-## Phase 3 : Full Business Module Integration (Ordered)
-1. **Authentication**: Login page, session hydration, role-based route protection (`admin` -> `/`, `kasir` -> `/cashier`), sign-out.
-2. **Categories**: CRUD, search, pagination, in-use delete protection.
-3. **Products**: CRUD, search, category/stock filters, pagination, Supabase Storage image upload with orphan cleanup, sold-product delete protection, stock restock/adjustment with `inventory_movements`.
-4. **Members**: CRUD, search, pagination, active/inactive status toggle, order-history delete protection.
-5. **User Management (Admin only)**: Account creation, role editing, optional password reset, deletion via `manage-users` Edge Function (self & last-admin guards).
-6. **Cashier / POS**: Responsive desktop split-pane + mobile catalog with floating cart sheet, active member selector, live preview calculation, `create_sale()` RPC submission with idempotency key, post-checkout receipt dialog & print.
-7. **Transaction History**: Search by invoice/member/product/`pembeli umum`, pagination, itemized snapshot viewer, printable `320px` thermal receipt.
-8. **Dashboard Integration**: Replace Phase 1 preview data with live TanStack Query hooks calling Supabase RPCs.
-9. **Reports & Exports**: Transaction, Product, and Member reports with verified filters, summary cards, ExcelJS styled `.xlsx` export, and formula-safe UTF-8 BOM `.csv` export.
+## Phase 5 : Member Management (Selesai)
+- [x] Halaman `/members` (CRUD, pencarian nama/telepon/email, filter status aktif/nonaktif, sorting, pagination, proteksi duplikat email `23505` & FK transaksi `23503`).
+- [x] Detail member dengan ringkasan transaksi (jumlah, total nominal belanja, transaksi terakhir WIB) dan riwayat transaksi terpaginasi dari `public.orders`.
 
----
+## Phase 6 : POS & Checkout Transactions (Selesai)
+- [x] Halaman `/cashier` responsif (katalog + keranjang sticky desktop / sheet mobile), pemblokiran produk stok habis, pencarian & pilihan member aktif (`Pembeli umum` opsional).
+- [x] Checkout tunai atomik eksklusif melalui RPC `public.create_sale()` dengan guard anti double-submit, `idempotency_key` kanonik, retry aman untuk error jaringan ambigu, dan pemetaan error lengkap.
+- [x] Struk resmi dari hasil database dengan cetak thermal 80mm bersih (`@media print`).
 
-## Phase 4 : QA, E2E Verification & Production Deployment
-- [ ] Automated Vitest unit tests for currency/date formatting, Zod schemas, cart calculations, and CSV/Excel formula sanitization.
-- [ ] Playwright end-to-end tests covering auth, role isolation, product CRUD, POS checkout (including insufficient stock, insufficient cash, empty cart, duplicate submit), and report exports.
-- [ ] Responsive visual verification across `1440px`, `1024px`, `768px`, `390px`, `360px` and 200% zoom check.
-- [ ] Production deployment to Vercel / Cloudflare Pages connected to production Supabase project.
+## Phase 7 : Transaction History & Complete Reports (Selesai)
+- [x] Halaman `/transactions` immutable dengan filter invoice, rentang tanggal WIB, kasir, pelanggan, detail snapshot `order_items`, dan cetak ulang struk.
+- [x] Halaman `/reports` (`/reports/transactions`) dengan preset periode WIB (`Hari ini`, `7 hari terakhir`, `Bulan ini`, `Rentang kustom`), agregasi batch terpaginasi + deduplikasi ID, grafik harian Recharts (Omzet & Transaksi), produk terlaris snapshot, serta ekspor **Excel `.xlsx`** (ExcelJS) dan **CSV** terlindung dari formula injection.
+- [x] Halaman `/reports/products` (Laporan Produk & Persediaan) dengan pencarian, filter kategori & status stok, sorting, estimasi nilai persediaan berbasis harga jual (`SUM(price * stock)`), pagination, dan ekspor **Excel `.xlsx`** multi-sheet sesuai filter aktif.
+- [x] Halaman `/reports/members` (Laporan Member) dengan preset periode WIB, pencarian nama/telepon/email, filter status aktif/nonaktif, sorting, agregasi snapshot `orders`/`order_items`, dialog riwayat transaksi member, dan ekspor **Excel `.xlsx`** multi-sheet sesuai filter aktif.
+
+## Phase 8 : User Management (Selesai)
+- [x] Halaman `/users` khusus Admin membaca `public.profiles` dan menjalankan create, update (nama/email/role), dan delete melalui Edge Function `manage-users`.
+- [x] Konfirmasi eksplisit perubahan peran, proteksi UI untuk akun sendiri, serta pemetaan HTTP `400`, `401`, `403`, `409`, dan `500`.
+
+## Phase 9 : Final Dashboard, Settings & Operational Refinement (Selesai)
+- [x] Integrasi live Dashboard Admin (`/`) dengan data aktual Supabase (omzet hari ini WIB, transaksi hari ini, rata-rata belanja, total produk/member/stok habis, grafik 7 hari Omzet & Transaksi, 5 transaksi terbaru lengkap nama kasir + cetak ulang struk, dan 5 produk terlaris).
+- [x] Halaman `/settings` khusus Admin (profil pengguna aktif via `UPDATE (name)`, preferensi cetak struk lokal perangkat, dan tampilan jujur konfigurasi aplikasi tanpa ekspos kredensial).
+- [x] Global `ErrorBoundary`, pembersihan state preview usang, optimasi bundle dengan `React.lazy` + `Suspense` + pemecahan chunk vendor Vite.
+- [x] Dokumentasi operasional akhir (`README.md`, `docs/FINAL_QA_CHECKLIST.md`).
+
+## Backlog Pengembangan Lanjutan (Belum Diimplementasikan)
+- [ ] Tabel database `store_settings` untuk pengaturan global toko lintas perangkat (alamat/header struk kustom, threshold stok rendah kustom).
+- [ ] Uji E2E otomatis Playwright dan regenerasi `src/types/database.types.ts` via Supabase CLI bila diperlukan.

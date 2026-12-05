@@ -72,7 +72,7 @@ export function TopProductsCard({ products }: TopProductsCardProps) {
 
       <CardFooter>
         <Button asChild variant="outline" size="sm" className="w-full">
-          <Link to="/reports/products">Lihat Laporan Produk</Link>
+          <Link to="/reports">Lihat Laporan Penjualan</Link>
         </Button>
       </CardFooter>
     </Card>

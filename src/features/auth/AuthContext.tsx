@@ -11,6 +11,7 @@ import {
   type UserProfile,
 } from '@/services/authService';
 import { AuthContext, type AuthContextValue, type AuthState } from '@/features/auth/useAuth';
+import { usePosStore } from '@/features/cashier/posStore';
 
 interface AuthProviderProps {
   children: React.ReactNode;
@@ -59,6 +60,7 @@ export function AuthProvider({ children, client = supabase }: AuthProviderProps)
         wasAuthenticatedRef.current = false;
         isManualSignOutRef.current = false;
         queryClient.clear();
+        usePosStore.setState({ items: [], selectedMember: null, pendingAttempt: null });
 
         if (!mountedRef.current || requestSeqRef.current !== seq) return;
 
@@ -283,6 +285,7 @@ export function AuthProvider({ children, client = supabase }: AuthProviderProps)
       loadedUserIdRef.current = null;
       wasAuthenticatedRef.current = false;
       queryClient.clear();
+      usePosStore.setState({ items: [], selectedMember: null, pendingAttempt: null });
 
       if (mountedRef.current) {
         setState({

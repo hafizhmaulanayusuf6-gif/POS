@@ -123,7 +123,7 @@ export function TransactionsPage() {
             />
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:col-span-2 sm:flex sm:items-center">
                 <label htmlFor="tx-start-date" className="sr-only">
                   Tanggal mulai (WIB)
                 </label>
@@ -136,9 +136,9 @@ export function TransactionsPage() {
                     setPage(1);
                   }}
                   aria-label="Tanggal mulai transaksi"
-                  className="sm:min-h-[38px] text-xs sm:text-sm"
+                  className="min-w-0 sm:w-40 sm:min-h-[38px] text-xs sm:text-sm"
                 />
-                <span className="text-xs text-ink-muted">s.d.</span>
+                <span className="hidden text-xs text-ink-muted sm:inline">s.d.</span>
                 <label htmlFor="tx-end-date" className="sr-only">
                   Tanggal akhir (WIB)
                 </label>
@@ -152,7 +152,7 @@ export function TransactionsPage() {
                     setPage(1);
                   }}
                   aria-label="Tanggal akhir transaksi"
-                  className="sm:min-h-[38px] text-xs sm:text-sm"
+                  className="min-w-0 sm:w-40 sm:min-h-[38px] text-xs sm:text-sm"
                 />
               </div>
 

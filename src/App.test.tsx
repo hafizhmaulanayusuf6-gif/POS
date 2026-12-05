@@ -121,7 +121,6 @@ function renderApp(initialEntries: string[] = ['/'], profile: UserProfile = ADMI
   useUiStore.setState({
     sidebarCollapsed: false,
     mobileDrawerOpen: false,
-    dashboardViewState: 'preview',
     toasts: [],
   });
 

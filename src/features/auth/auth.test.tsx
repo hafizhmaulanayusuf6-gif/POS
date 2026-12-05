@@ -5,6 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { AppRoutes } from '@/app/AppRoutes';
 import { AuthProvider } from '@/features/auth/AuthContext';
+import { usePosStore } from '@/features/cashier/posStore';
 import { queryClient } from '@/lib/queryClient';
 import type { TypedSupabaseClient } from '@/lib/supabase';
 import type { UserProfile } from '@/services/authService';
@@ -129,7 +130,6 @@ function renderWithAuth(client: TypedSupabaseClient, initialEntries: string[] = 
   useUiStore.setState({
     sidebarCollapsed: false,
     mobileDrawerOpen: false,
-    dashboardViewState: 'preview',
     toasts: [],
   });
 
@@ -299,9 +299,25 @@ describe('ZieMarket Phase 3: Authentication & Role-Based Access Control', () => 
     ).toBeInTheDocument();
   });
 
-  it('logs out authenticated user cleanly and redirects to /login', async () => {
+  it('logs out authenticated user cleanly, clears POS cart state, and redirects to /login', async () => {
     const harness = createMockSupabaseHarness({
       initialSession: makeSession(ADMIN_PROFILE),
+    });
+
+    usePosStore.setState({
+      items: [
+        {
+          productId: 1,
+          name: 'Produk Sisa',
+          categoryName: 'Sembako',
+          price: 10_000,
+          maxStock: 5,
+          imageUrl: null,
+          quantity: 1,
+        },
+      ],
+      selectedMember: null,
+      pendingAttempt: null,
     });
 
     renderWithAuth(harness.client, ['/']);
@@ -316,6 +332,7 @@ describe('ZieMarket Phase 3: Authentication & Role-Based Access Control', () => 
     await waitFor(() => {
       expect(harness.signOutMock).toHaveBeenCalledTimes(1);
     });
+    expect(usePosStore.getState().items).toHaveLength(0);
     expect(
       await screen.findByRole('heading', { level: 1, name: /Masuk ke ZieMarket/i }),
     ).toBeInTheDocument();

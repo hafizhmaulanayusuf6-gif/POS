@@ -148,6 +148,45 @@ export async function signInWithPassword(
   }
 }
 
+export const ownProfileNameSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Nama wajib diisi.')
+    .max(255, 'Nama maksimal 255 karakter.'),
+});
+
+export type OwnProfileNameInput = z.infer<typeof ownProfileNameSchema>;
+
+export async function updateOwnProfileName(
+  userId: string,
+  input: OwnProfileNameInput,
+  client: TypedSupabaseClient = getSupabaseClient(),
+): Promise<UserProfile> {
+  const parsed = ownProfileNameSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new AppError(
+      'VALIDATION',
+      parsed.error.issues[0]?.message ?? 'Nama pengguna tidak valid.',
+      parsed.error,
+    );
+  }
+
+  // Strictly updates only the `name` column as permitted by GRANT UPDATE (name) and RLS.
+  const { data, error } = await client
+    .from('profiles')
+    .update({ name: parsed.data.name })
+    .eq('id', userId)
+    .select('id, name, email, role, created_at, updated_at')
+    .single();
+
+  if (error || !data) {
+    throw normalizeSupabaseError(error, 'Nama profil gagal diperbarui.');
+  }
+
+  return data;
+}
+
 export async function signOutSession(
   client: TypedSupabaseClient = getSupabaseClient(),
 ): Promise<void> {

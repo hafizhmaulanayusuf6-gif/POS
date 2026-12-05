@@ -14,8 +14,15 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          charts: ['recharts'],
           router: ['react-router-dom'],
+          query: ['@tanstack/react-query', 'zustand'],
+          forms: ['react-hook-form', '@hookform/resolvers', 'zod'],
+          radix: [
+            '@radix-ui/react-dialog',
+            '@radix-ui/react-dropdown-menu',
+            '@radix-ui/react-slot',
+          ],
+          charts: ['recharts'],
           supabase: ['@supabase/supabase-js'],
         },
       },
