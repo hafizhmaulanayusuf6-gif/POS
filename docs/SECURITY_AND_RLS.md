@@ -1,75 +1,65 @@
 # ZieMarket: Security, Authorization, and RLS Architecture
 
 ## 1. Security Model Overview
-Frontend routing guards (`React Router`) provide UX flow control only and are **never** treated as a security boundary. All data access and mutations are enforced at the database layer via **PostgreSQL Row Level Security (RLS)**, hardened **`SECURITY DEFINER`** functions, **Supabase Storage policies**, and a server-side **Supabase Edge Function** for Auth Admin operations.
+Frontend routing (`React Router`) provides UX flow control only and is **never** a security boundary. All data access, stock mutations, and user account management are enforced at the PostgreSQL and Supabase Edge Function layers using:
+- Explicit least-privilege table and column grants (`REVOKE ALL` followed by minimal `GRANT`)
+- PostgreSQL Row Level Security (RLS) on all 7 application tables
+- Hardened `SECURITY DEFINER` functions with empty `SET search_path = ''` and schema-qualified references
+- Trigger-enforced profile protection and concurrent-safe last-admin locking (`pg_advisory_xact_lock`)
+- Server-side Edge Function (`manage-users`) with JWT verification enabled (`verify_jwt = true`)
 
 ---
 
-## 2. Role Access Matrix
+## 2. Role Access Matrix (Implemented in Migration `000800` & `000900`)
 
-> **Note on Migration Change from Laravel:** In the original Laravel `routes/web.php`, `kasir` could access `products` and `categories` CRUD. Per ZieMarket's tightened security requirements (§9.B), `kasir` is restricted to read-only catalog/member lookup and POS checkout via `create_sale()`.
+> **Migration Note from Laravel:** In the original Laravel `routes/web.php`, `kasir` could access `products` and `categories` CRUD. ZieMarket intentionally tightens `kasir` to read-only catalog/active-member lookup and POS checkout via `public.create_sale()`.
 
-| Capability / Resource | Anonymous | `kasir` | `admin` | Enforcement Mechanism |
+| Resource / Operation | Anonymous (`anon`) | `kasir` | `admin` | Enforcement Layer |
 |---|---|---|---|---|
-| Public Sign-Up | Denied | Denied | Denied | Supabase Auth signups disabled (`enable_signup = false`) |
-| Sign In / Sign Out | Sign In only | Allowed | Allowed | Supabase Auth + profile role verification |
-| Own Profile (`SELECT`) | Denied | Own row only | All rows | RLS on `public.profiles` |
-| Profile Role Update | Denied | Denied | Edge Function only | RLS blocks client `role` changes + DB trigger |
-| `categories` (`SELECT`) | Denied | Allowed | Allowed | RLS on `public.categories` |
-| `categories` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | RLS checks `is_admin()` |
-| `products` (`SELECT`) | Denied | Allowed | Allowed | RLS on `public.products` |
-| `products` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | RLS checks `is_admin()` |
-| `members` (`SELECT`) | Denied | Active only (`status = 'aktif'`) | All rows | RLS on `public.members` |
-| `members` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | RLS checks `is_admin()` |
-| `orders` / `order_items` (`SELECT`) | Denied | Own cashier orders (optional receipt lookup) | All rows | RLS on `orders` and `order_items` |
-| `orders` / `order_items` (`INSERT/UPDATE/DELETE`) | Denied | Direct table write Denied; use `create_sale()` RPC | Direct table write Denied; use `create_sale()` RPC | No `INSERT/UPDATE/DELETE` RLS policies on `orders`/`order_items`; writes occur only inside `create_sale()` |
-| `inventory_movements` (`SELECT`) | Denied | Denied | Allowed | RLS checks `is_admin()` |
-| `inventory_movements` (`INSERT`) | Denied | Via `create_sale()` only | Via `create_sale()` or stock adjustment RPC | Controlled database functions only |
-| Dashboard & Reports | Denied | Denied | Allowed | Admin-only RPCs / views + RLS |
-| User Account Provisioning / Deletion | Denied | Denied | Edge Function (`manage-users`) | Edge Function verifies caller JWT + `admin` role, uses `service_role` server-side |
-| Product Images (`Storage`) | Denied | Read only | Read, Upload, Delete | Storage bucket RLS policies (`product-images`) |
+| Public Sign-Up | Denied | Denied | Denied | `enable_signup = false` in `supabase/config.toml` & Supabase Dashboard Auth settings |
+| `profiles` (`SELECT`) | Denied | Own row only | All rows | `GRANT SELECT` + RLS `profiles_select_admin_or_self` |
+| `profiles` (`UPDATE name`) | Denied | Own row only | Own row only | Column-level `GRANT UPDATE (name)` + RLS + `guard_profile_mutations()` |
+| `profiles` (`UPDATE role/email`) | Denied | Denied | Edge Function (`service_role`) only | Revoked at grant level + blocked by `guard_profile_mutations()` |
+| `categories` (`SELECT`) | Denied | Allowed | Allowed | `GRANT SELECT` + RLS `categories_select_staff` |
+| `categories` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | RLS `is_admin()` |
+| `products` (`SELECT`) | Denied | Allowed | Allowed | `GRANT SELECT` + RLS `products_select_staff` |
+| `products` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | RLS `is_admin()` (`ON DELETE RESTRICT` blocks sold products) |
+| `members` (`SELECT`) | Denied | Active only (`status = 'aktif'`) | All rows (`aktif` + `nonaktif`) | RLS `members_select_admin_or_active_kasir` |
+| `members` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | RLS `is_admin()` (`ON DELETE RESTRICT` blocks members with orders) |
+| `orders` (`SELECT`) | Denied | Denied | All rows | RLS `orders_select_admin` (kasir receives receipt directly from `create_sale()`) |
+| `orders` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Denied | Direct write grants revoked; writes occur exclusively inside `create_sale()` |
+| `order_items` (`SELECT`) | Denied | Denied | All rows | RLS `order_items_select_admin` |
+| `order_items` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Denied | Direct write grants revoked; writes occur exclusively inside `create_sale()` |
+| `inventory_movements` (`SELECT`) | Denied | Denied | All rows | RLS `inventory_movements_select_admin` |
+| `inventory_movements` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Denied | Direct write grants revoked; writes occur exclusively via `create_sale()` and `adjust_product_stock()` |
+| RPC `create_sale()` | Denied | Allowed | Allowed | `REVOKE FROM PUBLIC, anon`; `GRANT TO authenticated`; checks `role IN ('admin', 'kasir')` |
+| RPC `adjust_product_stock()` | Denied | Denied | Allowed | `REVOKE FROM PUBLIC, anon`; `GRANT TO authenticated`; checks `public.is_admin()` |
+| Storage `product-images` (`SELECT`) | Allowed (public catalog) | Allowed | Allowed | Bucket `public = true` + `storage.objects` SELECT policy |
+| Storage `product-images` (`INSERT/UPDATE/DELETE`) | Denied | Denied | Allowed | `storage.objects` policies requiring `public.is_admin()` + 2 MB & MIME limits |
+| Edge Function `manage-users` | Denied (401) | Denied (403) | Allowed | `verify_jwt = true` + caller JWT check + DB `profiles.role = 'admin'` check |
 
 ---
 
-## 3. PostgreSQL Helper Functions & Hardening
+## 3. Hardened `SECURITY DEFINER` Functions & Justification
+Every `SECURITY DEFINER` function pins `SET search_path = ''`, qualifies every object (`public.*`, `pg_catalog.*`, `auth.*`), revokes execution from `PUBLIC` and `anon`, and serves a documented boundary:
 
-### Role Helper (`public.current_user_role()`)
-```sql
-CREATE OR REPLACE FUNCTION public.current_user_role()
-RETURNS TEXT
-LANGUAGE SQL
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT role FROM public.profiles WHERE id = auth.uid();
-$$;
-```
-- `SET search_path = public, pg_temp` prevents search-path hijacking.
-- `REVOKE ALL ON FUNCTION ... FROM PUBLIC;` followed by `GRANT EXECUTE ... TO authenticated;` ensures unauthenticated callers cannot invoke internal helpers or `create_sale()`.
-- Every `SECURITY DEFINER` function explicitly checks `auth.uid() IS NOT NULL` and verifies the caller's role from `public.profiles` before touching any table.
-
-### Self-Promotion & Last-Admin Protection
-1. **No client `INSERT` / `DELETE` on `public.profiles`**.
-2. **Prevent role escalation trigger** (`protect_profile_role`): Before any `UPDATE` on `public.profiles`, if `NEW.role IS DISTINCT FROM OLD.role` and the session is not `service_role`, raise an exception.
-3. **Last-admin guard**: Enforced both in the `manage-users` Edge Function and in a PostgreSQL `BEFORE UPDATE OR DELETE` trigger on `public.profiles`:
-   - Reject deleting or demoting a user with `role = 'admin'` if `COUNT(*) WHERE role = 'admin' <= 1`.
-   - Reject self-demotion and self-deletion (`target_user_id = caller_id`).
+1. `public.handle_new_auth_user()` & `public.sync_auth_user_email()` (trigger functions, revoked from all client roles): Runs inside `auth.users` triggers to create default `'kasir'` profiles and sync email changes while ignoring any client-controlled `user_metadata.role`.
+2. `public.current_user_role()`, `public.is_admin()`, `public.is_staff()` (granted to `authenticated, service_role`): Reads `public.profiles` for `auth.uid()` without triggering recursive RLS evaluation on `public.profiles`.
+3. `public.create_sale(...)` (granted to `authenticated`): Sole write boundary for `orders`, `order_items`, sale `inventory_movements`, and cashier stock deductions on `products`. Never trusts frontend prices, totals, or cashier IDs.
+4. `public.adjust_product_stock(...)` (granted to `authenticated`, checks `public.is_admin()`): Sole write boundary for admin `restock` and `adjustment` records in `inventory_movements` coupled atomically with `products.stock`.
 
 ---
 
-## 4. Supabase Storage Policy (`product-images`)
-- **Bucket**: `product-images` (non-public or controlled read; signed/authenticated access preferred, or public read with strict admin-only write).
-- **Allowed MIME types**: `image/jpeg`, `image/png`, `image/webp`.
-- **Max file size**: `2 MB` (matching Laravel's `max:2048` KB rule).
-- **Policies**:
-  - `SELECT`: Authenticated users (`admin` and `kasir`) so POS catalog thumbnails render.
-  - `INSERT`, `UPDATE`, `DELETE`: Strictly `public.current_user_role() = 'admin'`.
+## 4. Profile Protection & Concurrent Last-Admin Guard (`guard_profile_mutations`)
+- Attached as `BEFORE UPDATE OR DELETE ON public.profiles`.
+- Rejects any `role` or `email` update unless executed by a trusted server/DB role (`postgres`, `supabase_admin`, `supabase_auth_admin`, or `auth.role() = 'service_role'`).
+- Whenever an `admin` profile is demoted (`OLD.role = 'admin' AND NEW.role <> 'admin'`) or deleted (including `ON DELETE CASCADE` from `auth.users`), the trigger acquires `pg_catalog.pg_advisory_xact_lock(728391045)` before counting remaining admins. This serializes concurrent requests so two admins cannot both pass a stale count check and leave zero administrators.
 
 ---
 
-## 5. First Admin Provisioning & Secret Hygiene
-- **Never expose `SUPABASE_SERVICE_ROLE_KEY`** in `VITE_*` variables or any browser bundle. Frontend uses only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (publishable key).
-- **Initial Admin Bootstrap**: Provision the first admin account via a one-time CLI/SQL setup script or Supabase Dashboard Auth Users + `profiles` insert (`role = 'admin'`), documented in `README.md`.
-- **Public Registration Disabled**: In Supabase Auth settings (`Authentication -> Providers -> Email`), disable open sign-ups so all accounts are created exclusively by an existing `admin`.
-- **CSV / Excel Formula Injection Protection**: Port Laravel's `SafeExport` behavior into the frontend ExcelJS/CSV exporter by escaping any cell string beginning with `=`, `+`, `-`, `@`, `\t`, or `\r`.
+## 5. Edge Function Security (`supabase/functions/manage-users/index.ts`)
+- Deployed with `verify_jwt = true` in `supabase/config.toml`.
+- Resolves `SUPABASE_URL` and the `default` key from `SUPABASE_PUBLISHABLE_KEYS` (with controlled fallback to legacy `SUPABASE_ANON_KEY`) to instantiate a caller-scoped client that verifies the JWT via `callerClient.auth.getUser()` and checks `profiles.role === 'admin'` under RLS.
+- Resolves the `default` key from `SUPABASE_SECRET_KEYS` (with controlled fallback to legacy `SUPABASE_SERVICE_ROLE_KEY`) and instantiates the privileged admin client only after caller JWT and DB admin verification succeed.
+- Prevents self-demotion, self-deletion, and orphan Auth users (deletes Auth user if profile update fails during `create`).
+- Privileged secret keys are read strictly via `Deno.env.get(...)` inside the Edge Function, never logged, and never exposed in `VITE_*` or frontend `src/` files.

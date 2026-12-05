@@ -55,7 +55,7 @@ The read-only reference snapshot (`project_app-laravel_fileconcat.md`, 112 files
 |---|---|---|---|
 | **Role Scope for `kasir`** | Allowed `/orders`, `/products` CRUD, `/categories` CRUD | Allowed `/cashier` (POS), read products, read active members, invoke `create_sale()` RPC. Cannot mutate products, categories, stock, users, or view admin reports. | **Intentional Security Improvement** (per project spec §9.B) |
 | **Order Cashier Attribution** | Not stored on `orders`; receipt showed viewer's name | `orders.cashier_id` references `profiles(id)` set server-side from `auth.uid()` inside `create_sale()`. | **Bug Fix & Audit Improvement** |
-| **Checkout Atomicity & Locking** | Laravel `DB::transaction` + `lockForUpdate()` | PostgreSQL RPC `create_sale()` with `SELECT ... FOR UPDATE` ordered by `product_id` (prevents deadlocks) + `idempotency_key` deduplication. | **Preserved & Hardened** |
+| **Checkout Atomicity & Locking** | Laravel `DB::transaction` + `lockForUpdate()` | PostgreSQL RPC `create_sale()` with `SELECT ... FOR UPDATE` ordered by `product_id` (prevents deadlocks) + cashier-scoped `(cashier_id, idempotency_key)` + SHA-256 `request_fingerprint` conflict detection. | **Preserved & Hardened** |
 | **Inventory Traceability** | None | `inventory_movements` table logging `sale`, `restock`, and `adjustment` deltas with `related_order_id` and `user_id`. | **New Improvement** |
 | **User Management** | Direct Eloquent `User::create/update/delete` | Supabase Edge Function (`manage-users`) using `service_role` strictly server-side after verifying caller JWT has `admin` role. | **Architectural Decision** |
 | **Reports & Exports** | Server-side PhpSpreadsheet `.xlsx` + `.csv` | Client-side ExcelJS `.xlsx` (matching emerald styling, metadata header, IDR formatting, formula-injection escaping) + UTF-8 BOM `.csv` export from RLS-authorized Supabase queries. | **Preserved & Modernized** |
@@ -79,9 +79,10 @@ src/
 │   ├── cashier/        # Phase 3
 │   ├── transactions/   # Phase 3
 │   └── reports/        # Phase 3
-├── lib/                # Supabase client, cn() utility, Indonesian currency & Asia/Jakarta date formatters
+├── lib/                # Typed Supabase client, env validation, centralized error normalization, cn(), Indonesian currency & Asia/Jakarta date formatters
+├── services/           # Typed RPC/Edge Function/Storage wrappers (checkoutService, stockService, userManagementService, storageService)
 ├── stores/             # Zustand client UI store (sidebar collapsed state, Phase 1 preview role & view state, toast notifications)
-├── types/              # Domain TypeScript types (UserRole, DashboardSummary, Order, Product, Member, etc.)
+├── types/              # Domain TypeScript types + provisional database.types.ts (to regenerate via Supabase CLI)
 └── main.tsx            # Entry point
 ```
 

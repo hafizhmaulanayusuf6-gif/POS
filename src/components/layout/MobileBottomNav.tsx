@@ -1,18 +1,20 @@
 import { NavLink } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { getNavItemsForRole } from '@/app/navigation';
+import { useAuth } from '@/features/auth/useAuth';
 import { useUiStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
 const ADMIN_PRIMARY_IDS = ['dashboard', 'cashier', 'products', 'transactions'];
 
 export function MobileBottomNav() {
-  const previewRole = useUiStore((state) => state.previewRole);
+  const { profile } = useAuth();
   const setMobileDrawerOpen = useUiStore((state) => state.setMobileDrawerOpen);
 
-  const allItems = getNavItemsForRole(previewRole);
+  const role = profile?.role;
+  const allItems = role ? getNavItemsForRole(role) : [];
   const primaryItems =
-    previewRole === 'admin'
+    role === 'admin'
       ? ADMIN_PRIMARY_IDS.map((id) => allItems.find((item) => item.id === id)).filter(
           (item): item is NonNullable<typeof item> => Boolean(item),
         )

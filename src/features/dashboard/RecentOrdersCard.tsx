@@ -13,9 +13,34 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { StateCard } from '@/components/shared/StateCard';
-import { ReceiptPreviewDialog } from '@/features/dashboard/ReceiptPreviewDialog';
+import { SaleReceiptDialog } from '@/features/cashier/SaleReceiptDialog';
 import { formatIdr, formatJakartaDateTime } from '@/lib/format';
+import type { CreateSaleResult } from '@/types/database.types';
 import type { RecentOrder } from '@/types/domain';
+
+function recentOrderToReceipt(order: RecentOrder): CreateSaleResult {
+  return {
+    success: true,
+    idempotent_replay: false,
+    order_id: order.id,
+    invoice_number: order.invoiceNumber,
+    cashier_id: '',
+    cashier_name: order.cashierName,
+    member: order.customerName ? { id: 0, name: order.customerName } : null,
+    total: order.total,
+    paid_amount: order.paidAmount,
+    change_amount: Math.max(0, order.paidAmount - order.total),
+    created_at: order.createdAt,
+    items: order.items.map((item, idx) => ({
+      id: Number(item.id) || idx + 1,
+      product_id: idx + 1,
+      product_name: item.productName,
+      price: item.price,
+      quantity: item.quantity,
+      subtotal: item.subtotal,
+    })),
+  };
+}
 
 interface RecentOrdersCardProps {
   orders: RecentOrder[];
@@ -161,11 +186,10 @@ export function RecentOrdersCard({ orders }: RecentOrdersCardProps) {
         </CardContent>
       </Card>
 
-      <ReceiptPreviewDialog
-        order={selectedOrder}
-        onOpenChange={(open) => {
-          if (!open) setSelectedOrder(null);
-        }}
+      <SaleReceiptDialog
+        receipt={selectedOrder ? recentOrderToReceipt(selectedOrder) : null}
+        mode="reprint"
+        onNewTransaction={() => setSelectedOrder(null)}
       />
     </>
   );

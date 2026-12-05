@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { useUiStore } from '@/stores/uiStore';
+import { useAuth } from '@/features/auth/useAuth';
 
 interface ModuleRoadmapPageProps {
   item: NavItem;
@@ -16,7 +16,7 @@ interface ModuleRoadmapPageProps {
  * informative destination without pretending unbuilt CRUD pages are complete.
  */
 export function ModuleRoadmapPage({ item }: ModuleRoadmapPageProps) {
-  const previewRole = useUiStore((state) => state.previewRole);
+  const { profile } = useAuth();
   const Icon = item.icon;
 
   return (
@@ -25,7 +25,7 @@ export function ModuleRoadmapPage({ item }: ModuleRoadmapPageProps) {
         title={item.label}
         description={item.description}
         actions={
-          previewRole === 'admin' ? (
+          profile?.role === 'admin' ? (
             <Button asChild variant="outline" size="md">
               <Link to="/">
                 <ArrowLeft className="size-4" aria-hidden="true" />

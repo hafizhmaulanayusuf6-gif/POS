@@ -28,7 +28,7 @@
     "react-router-dom": "^7.6.1",
     "recharts": "^3.0.0",
     "tailwind-merge": "^3.3.0",
-    "zod": "^3.25.51",
+    "zod": "^4.6.7",
     "zustand": "^5.0.5"
   },
   "devDependencies": {
@@ -46,10 +46,11 @@
     "globals": "^16.2.0",
     "jsdom": "^26.1.0",
     "prettier": "^3.5.3",
+    "supabase": "^3.5.0",
     "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.33.1",
     "vite": "^6.3.5",
-    "vitest": "^3.2.1"
+    "vitest": "^4.1.12"
   }
 }

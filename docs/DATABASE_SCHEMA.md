@@ -1,25 +1,42 @@
 # ZieMarket: Database Schema Design (Supabase PostgreSQL)
 
 ## 1. Design Principles
-- **Integer Currency (IDR)**: All monetary values (`price`, `subtotal`, `total`, `paid_amount`) use PostgreSQL `BIGINT` (integer Rupiah). Floating-point types (`FLOAT`, `NUMERIC` fractions) are prohibited for currency.
-- **Timezone Consistency**: All timestamps use `TIMESTAMPTZ NOT NULL DEFAULT NOW()`. Business-day boundaries and invoice date prefixes compute against `'Asia/Jakarta'` (WIB, UTC+7).
-- **Strict Referential Integrity**: Historical transactions must remain immutable and accurate even if products or members are edited later. Deletion of referenced categories, products, or members is blocked at the database level (`ON DELETE RESTRICT`).
-- **Atomic Checkout Source of Truth**: Stock validation, price lookup, total calculation, invoice numbering, stock deduction, and movement logging execute inside one PostgreSQL RPC function (`create_sale`).
+- **Integer Currency (IDR)**: All monetary values (`price`, `subtotal`, `total`, `paid_amount`) use PostgreSQL `BIGINT` (integer Rupiah). Floating-point types are prohibited for currency.
+- **Timezone Consistency**: All timestamps use `TIMESTAMPTZ NOT NULL DEFAULT pg_catalog.now()`. Business-day boundaries and invoice date prefixes compute explicitly against `'Asia/Jakarta'` (WIB, UTC+7).
+- **Strict Referential Integrity**: Historical transactions remain immutable even if products or members change later. Deletion of referenced categories, products, members, or operators is blocked at the database level (`ON DELETE RESTRICT`).
+- **Atomic Checkout Source of Truth**: Stock validation, price lookup, total calculation, idempotency verification, invoice numbering, stock deduction, and movement logging execute inside one PostgreSQL RPC (`public.create_sale`).
 
 ---
 
-## 2. Entity Relationship Overview
+## 2. Ordered SQL Migrations (`supabase/migrations/`)
+
+| File | Responsibility |
+|---|---|
+| `20261204000100_create_extensions_and_types.sql` | Reusable `public.set_updated_at()` trigger function (`SET search_path = ''`) |
+| `20261204000200_create_profiles_and_auth_triggers.sql` | `public.profiles` table, `on_auth_user_created` trigger (enforces `'kasir'` default), and `on_auth_user_email_updated` sync trigger |
+| `20261204000300_create_master_data_tables.sql` | `public.categories`, `public.products`, `public.members`, constraints, indexes, `updated_at` triggers |
+| `20261204000400_create_transaction_tables.sql` | `public.orders` (with `cashier_id`, `idempotency_key`, `request_fingerprint`) and `public.order_items` |
+| `20261204000500_create_inventory_movements.sql` | `public.inventory_movements` with movement-type semantic CHECK constraint |
+| `20261204000600_create_role_helper_functions.sql` | `public.current_user_role()`, `public.is_admin()`, `public.is_staff()` (`SECURITY DEFINER`, `SET search_path = ''`) |
+| `20261204000700_create_profile_protection_triggers.sql` | `public.guard_profile_mutations()` preventing self-promotion and concurrent last-admin demotion/deletion via `pg_advisory_xact_lock` |
+| `20261204000800_create_rls_policies_and_grants.sql` | Explicit least-privilege `REVOKE`/`GRANT` statements and RLS policies on all 7 tables |
+| `20261204000900_create_storage_configuration.sql` | `product-images` public-read Storage bucket (2 MB, JPEG/PNG/WEBP) + admin-only write policies on `storage.objects` |
+| `20261204001000_create_checkout_and_stock_functions.sql` | `public.create_sale()` atomic POS checkout RPC and `public.adjust_product_stock()` admin restock/adjustment RPC |
+
+---
+
+## 3. Entity Relationship Overview
 
 ```text
 auth.users (Supabase Auth)
-    │ 1:1
+    │ 1:1 (ON DELETE CASCADE -> guarded by last-admin trigger)
     ▼
-profiles (id UUID PK -> auth.users.id, name, role ['admin'|'kasir'])
-    │ 1:N (cashier_id)            │ 1:N (user_id)
-    ▼                             ▼
-orders ◄─── N:1 (nullable) ─── members
-    │ 1:N (CASCADE)               │
-    ▼                             │
+profiles (id UUID PK, name, email, role ['admin'|'kasir'])
+    │ 1:N (cashier_id, RESTRICT)   │ 1:N (user_id, RESTRICT)
+    ▼                              ▼
+orders ◄─── N:1 (nullable, RESTRICT) ─── members
+    │ 1:N (CASCADE)
+    ▼
 order_items ── N:1 (RESTRICT) ─► products ◄── N:1 (RESTRICT) ── categories
                                   ▲
                                   │ N:1 (RESTRICT)
@@ -28,159 +45,111 @@ order_items ── N:1 (RESTRICT) ─► products ◄── N:1 (RESTRICT) ─�
 
 ---
 
-## 3. Table Specifications
+## 4. Table Specifications
 
-### 3.1 `public.profiles`
-Extends `auth.users` with display name and POS role. Created automatically via trigger or Edge Function when an admin provisions a user.
-
+### 4.1 `public.profiles`
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
-| `id` | `UUID` | `PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE` | Matches Supabase Auth user ID |
-| `name` | `TEXT` | `NOT NULL CHECK (char_length(trim(name)) BETWEEN 1 AND 255)` | Full display name |
-| `email` | `TEXT` | `NOT NULL UNIQUE` | Mirrored from `auth.users.email` for fast admin search without exposing `auth` schema |
-| `role` | `TEXT` | `NOT NULL CHECK (role IN ('admin', 'kasir'))` | Protected from self-modification |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Maintained by `set_updated_at` trigger |
+| `id` | `UUID` | `PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE` | Matches `auth.users.id` |
+| `name` | `TEXT` | `NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 255)` | Editable by self (via column-level `UPDATE (name)` grant) or admin Edge Function |
+| `email` | `TEXT` | `NOT NULL`, unique case-insensitive index `idx_profiles_email_lower` | Mirrored from `auth.users.email` |
+| `role` | `TEXT` | `NOT NULL DEFAULT 'kasir' CHECK (role IN ('admin', 'kasir'))` | Client-supplied `user_metadata.role` is ignored; protected by grant + trigger |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Maintained by `trg_profiles_set_updated_at` |
 
-### 3.2 `public.categories`
-Preserves Laravel `categories` table.
-
+### 4.2 `public.categories`
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | |
-| `name` | `TEXT` | `NOT NULL CHECK (char_length(trim(name)) BETWEEN 1 AND 255)` | Case-insensitive uniqueness enforced via `UNIQUE (lower(trim(name)))` index |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `name` | `TEXT` | `NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 255)` | Case-insensitive unique index `idx_categories_name_lower` |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
-### 3.3 `public.products`
-Preserves Laravel `products` table with stricter non-negative checks.
-
+### 4.3 `public.products`
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | |
-| `name` | `TEXT` | `NOT NULL CHECK (char_length(trim(name)) BETWEEN 1 AND 255)` | |
-| `description` | `TEXT` | `NOT NULL CHECK (char_length(description) <= 5000)` | Preserves Laravel validation limit |
-| `category_id` | `BIGINT` | `NOT NULL REFERENCES public.categories(id) ON DELETE RESTRICT` | Required per Laravel `ProductController::rules()`; blocks deleting categories in use |
+| `name` | `TEXT` | `NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 255)` | Indexed (`idx_products_name`) |
+| `description` | `TEXT` | `NOT NULL CHECK (char_length(description) <= 5000)` | |
+| `category_id` | `BIGINT` | `NOT NULL REFERENCES public.categories(id) ON DELETE RESTRICT` | Indexed (`idx_products_category_id`) |
 | `price` | `BIGINT` | `NOT NULL CHECK (price >= 0 AND price <= 9999999999)` | Integer IDR selling price |
-| `stock` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (stock >= 0)` | Current available stock |
-| `image_path` | `TEXT` | `NULL` | Object path in Supabase Storage bucket `product-images` |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `stock` | `INTEGER` | `NOT NULL DEFAULT 0 CHECK (stock >= 0)` | Indexed (`idx_products_stock`) |
+| `image_path` | `TEXT` | `NULL CHECK (image_path IS NULL OR char_length(btrim(image_path)) > 0)` | Object path inside `product-images` bucket |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
-**Indexes:**
-- `idx_products_category_id` on `(category_id)`
-- `idx_products_stock` on `(stock)` (speeds up `stock = 0` dashboard alerts and stock status report filters)
-- `idx_products_name` on `(name)`
-
-### 3.4 `public.members`
-Preserves Laravel `members` table.
-
+### 4.4 `public.members`
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | |
-| `name` | `TEXT` | `NOT NULL CHECK (char_length(trim(name)) BETWEEN 1 AND 255)` | |
-| `address` | `TEXT` | `NOT NULL CHECK (char_length(address) <= 1000)` | |
-| `phone` | `TEXT` | `NOT NULL CHECK (char_length(phone) <= 20 AND phone ~ '^[0-9+\-\s()]+$')` | Matches Laravel phone regex |
-| `email` | `TEXT` | `NOT NULL CHECK (char_length(email) <= 255)` | Unique case-insensitive index on `lower(trim(email))` |
-| `status` | `TEXT` | `NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'nonaktif'))` | Only `aktif` members selectable in POS |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `name` | `TEXT` | `NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 255)` | |
+| `address` | `TEXT` | `NOT NULL CHECK (char_length(btrim(address)) BETWEEN 1 AND 1000)` | |
+| `phone` | `TEXT` | `NOT NULL CHECK (char_length(btrim(phone)) BETWEEN 1 AND 20 AND phone ~ '^[0-9+\-\s()]+$')` | Matches Laravel validation regex |
+| `email` | `TEXT` | `NOT NULL CHECK (char_length(btrim(email)) BETWEEN 3 AND 255)` | Case-insensitive unique index `idx_members_email_lower` |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'aktif' CHECK (status IN ('aktif', 'nonaktif'))` | Indexed (`idx_members_status`); Kasir can read only `aktif` |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
-**Indexes:**
-- `idx_members_status` on `(status)`
-- `idx_members_email_lower` unique on `(lower(trim(email)))`
+### 4.5 `public.orders`
+| Column | Type | Constraints | Notes |
+|---|---|---|---|
+| `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | Numeric suffix of `invoice_number` |
+| `invoice_number` | `TEXT` | `NOT NULL UNIQUE CHECK (invoice_number ~ '^INV-[0-9]{8}-[0-9]{5,}$')` | Format `INV-YYYYMMDD-00001` (`Asia/Jakarta`) |
+| `member_id` | `BIGINT` | `NULL REFERENCES public.members(id) ON DELETE RESTRICT` | `NULL` = `Pembeli umum`; partial index `idx_orders_member_id` |
+| `cashier_id` | `UUID` | `NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT` | Derived strictly from `auth.uid()` inside `create_sale()` |
+| `total` | `BIGINT` | `NOT NULL CHECK (total >= 0)` | Authoritative DB-computed sum of `order_items.subtotal` |
+| `paid_amount` | `BIGINT` | `NOT NULL CHECK (paid_amount >= total)` | Cash tendered |
+| `idempotency_key` | `UUID` | `NOT NULL`, `UNIQUE (cashier_id, idempotency_key)` | Scoped per cashier (`uq_orders_cashier_idempotency`) |
+| `request_fingerprint` | `TEXT` | `NOT NULL CHECK (char_length(request_fingerprint) = 64)` | Deterministic SHA-256 hex of canonical cart + member + paid amount |
+| `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Composite index `idx_orders_created_at_id_desc` |
 
-### 3.5 `public.orders`
-Preserves Laravel `orders` table and adds `cashier_id` (audit fix) and `idempotency_key` (duplicate checkout protection).
-
+### 4.6 `public.order_items`
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | |
-| `invoice_number` | `TEXT` | `NOT NULL UNIQUE` | Format: `INV-YYYYMMDD-00001` (Asia/Jakarta date + 5-digit sequence) |
-| `member_id` | `BIGINT` | `NULL REFERENCES public.members(id) ON DELETE RESTRICT` | `NULL` represents `Pembeli umum` |
-| `cashier_id` | `UUID` | `NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT` | **Improvement:** records the authenticated user who completed checkout |
-| `total` | `BIGINT` | `NOT NULL CHECK (total >= 0)` | Sum of `order_items.subtotal`, computed server-side |
-| `paid_amount` | `BIGINT` | `NOT NULL CHECK (paid_amount >= total)` | Cash tendered; DB enforces `paid_amount >= total` |
-| `idempotency_key` | `UUID` | `NOT NULL UNIQUE` | **Improvement:** prevents duplicate sales on retry/double-click |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-
-**Indexes:**
-- `idx_orders_created_at_desc` on `(created_at DESC, id DESC)` (dashboard, history, transaction reports)
-- `idx_orders_member_id` on `(member_id)`
-- `idx_orders_cashier_id` on `(cashier_id)`
-
-### 3.6 `public.order_items`
-Immutable line-item snapshots preserving historical prices and names.
-
-| Column | Type | Constraints | Notes |
-|---|---|---|---|
-| `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | |
-| `order_id` | `BIGINT` | `NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE` | |
-| `product_id` | `BIGINT` | `NOT NULL REFERENCES public.products(id) ON DELETE RESTRICT` | Prevents deleting sold products |
-| `product_name` | `TEXT` | `NOT NULL` | Snapshot of `products.name` at checkout time |
-| `price` | `BIGINT` | `NOT NULL CHECK (price >= 0)` | Snapshot of `products.price` at checkout time |
+| `order_id` | `BIGINT` | `NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE` | Indexed (`idx_order_items_order_id`) |
+| `product_id` | `BIGINT` | `NOT NULL REFERENCES public.products(id) ON DELETE RESTRICT` | Indexed (`idx_order_items_product_id`) |
+| `product_name` | `TEXT` | `NOT NULL CHECK (char_length(btrim(product_name)) BETWEEN 1 AND 255)` | Immutable snapshot at sale time |
+| `price` | `BIGINT` | `NOT NULL CHECK (price >= 0 AND price <= 9999999999)` | Immutable snapshot at sale time |
 | `quantity` | `INTEGER` | `NOT NULL CHECK (quantity > 0 AND quantity <= 100000)` | |
-| `subtotal` | `BIGINT` | `NOT NULL CHECK (subtotal = price * quantity)` | Enforced arithmetic integrity |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
+| `subtotal` | `BIGINT` | `NOT NULL CHECK (subtotal = price * quantity)` | |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
-**Indexes:**
-- `idx_order_items_order_id` on `(order_id)`
-- `idx_order_items_product_id` on `(product_id)`
-
-### 3.7 `public.inventory_movements` (New Improvement)
-Provides a traceable stock ledger not present in the original Laravel application.
-
+### 4.7 `public.inventory_movements`
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `BIGINT` | `GENERATED ALWAYS AS IDENTITY PRIMARY KEY` | |
-| `product_id` | `BIGINT` | `NOT NULL REFERENCES public.products(id) ON DELETE RESTRICT` | |
-| `quantity_change` | `INTEGER` | `NOT NULL CHECK (quantity_change <> 0)` | Negative for sales (`-qty`), positive for restocks |
-| `movement_type` | `TEXT` | `NOT NULL CHECK (movement_type IN ('sale', 'restock', 'adjustment'))` | |
-| `reason` | `TEXT` | `NULL CHECK (reason IS NULL OR char_length(reason) <= 500)` | Optional note for manual adjustments/restocks |
-| `related_order_id` | `BIGINT` | `NULL REFERENCES public.orders(id) ON DELETE SET NULL` | Populated when `movement_type = 'sale'` |
+| `product_id` | `BIGINT` | `NOT NULL REFERENCES public.products(id) ON DELETE RESTRICT` | Indexed (`product_id, created_at DESC`) |
+| `quantity_change` | `INTEGER` | `NOT NULL CHECK (quantity_change <> 0)` | Negative for `sale`, positive for `restock`, non-zero for `adjustment` |
+| `movement_type` | `TEXT` | `NOT NULL CHECK (movement_type IN ('sale', 'restock', 'adjustment'))` | Combined with `chk_inventory_movements_semantics` |
+| `reason` | `TEXT` | `NULL CHECK (reason IS NULL OR char_length(reason) <= 500)` | |
+| `related_order_id` | `BIGINT` | `NULL REFERENCES public.orders(id) ON DELETE SET NULL` | Required for `sale`, `NULL` for `restock`/`adjustment` |
 | `user_id` | `UUID` | `NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT` | Actor responsible for stock delta |
-| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | |
-
-**Indexes:**
-- `idx_inventory_movements_product_created` on `(product_id, created_at DESC)`
-- `idx_inventory_movements_order` on `(related_order_id)`
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | |
 
 ---
 
-## 4. Critical Checkout RPC Design (`public.create_sale`)
+## 5. RPC Contracts
 
-### Signature
+### 5.1 `public.create_sale`
 ```sql
 public.create_sale(
-  p_idempotency_key UUID,
+  p_items JSONB,            -- Array of { "product_id": BIGINT, "quantity": INTEGER }
   p_member_id BIGINT DEFAULT NULL,
   p_paid_amount BIGINT DEFAULT 0,
-  p_items JSONB DEFAULT '[]'::JSONB
+  p_idempotency_key UUID DEFAULT NULL
 ) RETURNS JSONB
 ```
+- **Why `p_member_id` is `BIGINT`**: Matches `public.members.id` (`BIGINT GENERATED ALWAYS AS IDENTITY`) and preserves Laravel's numeric ID conventions and existing frontend types.
+- **Idempotency**: Acquires `pg_advisory_xact_lock(hashtextextended(cashier_id || ':' || idempotency_key, 0))` and verifies `(cashier_id, idempotency_key)` against `request_fingerprint` (SHA-256 of canonical normalized cart + member + payment). Identical retries return `idempotent_replay: true` without re-deducting stock; conflicting payloads raise `23505`.
+- **Concurrency & Deadlock Prevention**: Locks product rows in deterministic `ORDER BY id ASC FOR UPDATE`.
+- **Overflow Safety**: Computes subtotals and totals in `NUMERIC(30, 0)` and validates `<= 9223372036854775807` before casting to `BIGINT`.
+- **Invoice Generation**: Draws `v_order_id := nextval(pg_get_serial_sequence('public.orders', 'id'))` and builds `'INV-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYYYMMDD') || '-' || lpad(v_order_id::text, 5, '0')` atomically.
 
-### Atomic Execution Steps
-1. **Caller Auth & Role Check**: Verify `auth.uid()` is non-null and `profiles.role IN ('admin', 'kasir')`. Reject otherwise with `42501`.
-2. **Idempotency Check**: Query `orders` by `idempotency_key = p_idempotency_key`. If an order already exists for this caller (or same key), return the existing order payload without re-deducting stock.
-3. **Payload Validation**: Ensure `p_items` is a non-empty JSON array where every item has positive integer `product_id` and `quantity` (`1..100000`), and `p_paid_amount >= 0`.
-4. **Optional Member Check**: If `p_member_id IS NOT NULL`, verify member exists with `status = 'aktif'`.
-5. **Merge Duplicate Items**: Aggregate `SUM(quantity)` grouped by `product_id`.
-6. **Deterministic Row Locking**: Lock requested rows in `products` via `SELECT id, name, price, stock FROM products WHERE id = ANY(...) ORDER BY id ASC FOR UPDATE`. Ordering by `id ASC` eliminates circular deadlock risks between concurrent cashiers.
-7. **Existence & Stock Verification**: Confirm every requested `product_id` exists and `product.stock >= requested_qty`. Raise a descriptive Indonesian domain error (`"Stok <nama> tidak cukup (tersisa <stok>)."`) on shortfall so the transaction rolls back completely.
-8. **Server-Side Pricing & Payment Check**: Compute `subtotal = price * qty` and `total = SUM(subtotal)` purely from locked DB rows. Verify `p_paid_amount >= total`, else raise `"Uang diterima kurang dari total belanja."`.
-9. **Invoice Number Generation**: Obtain next ID/sequence value and format `'INV-' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'YYYYMMDD') || '-' || lpad(seq_val::text, 5, '0')`.
-10. **Atomic Writes**:
-    - Insert into `orders` (`invoice_number`, `member_id`, `cashier_id = auth.uid()`, `total`, `paid_amount`, `idempotency_key`).
-    - Insert snapshot rows into `order_items`.
-    - Decrement `products.stock = stock - qty`.
-    - Insert negative delta rows into `inventory_movements` (`movement_type = 'sale'`, `related_order_id = order.id`, `user_id = auth.uid()`).
-11. **Return Trusted Receipt Payload**: Return JSON containing `order_id`, `invoice_number`, `total`, `paid_amount`, `change_amount = paid_amount - total`, `created_at`, and snapshot `items`.
-
----
-
-## 5. Dashboard & Report Calculation Consistency
-- **Today's Sales (`Omzet Hari Ini`)**: `COALESCE(SUM(total), 0)` where `(created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date`. Never uses `paid_amount`.
-- **7-Day Sales Series**: Generated with PostgreSQL `generate_series` over the last 7 Jakarta calendar dates (inclusive of today) left-joined to grouped `orders` totals so zero-sale dates always return `0`.
-- **Potential Stock Value (Product Report)**: `COALESCE(SUM(price * stock), 0)` reflecting retail selling value, matching `ProductReportController`.
-- **Member Report Summary Cards**: Calculated across all members regardless of active table filters, preserving `MemberReportController` semantics.
+### 5.2 `public.adjust_product_stock`
+```sql
+public.adjust_product_stock(
+  p_product_id BIGINT,
+  p_quantity_change INTEGER,
+  p_movement_type TEXT, -- 'restock' | 'adjustment'
+  p_reason TEXT DEFAULT NULL
+) RETURNS JSONB
+```
+- Admin-only (`public.is_admin()`), locks product row `FOR UPDATE`, prevents negative resulting stock, updates `products.stock`, and writes the matching `public.inventory_movements` row atomically.

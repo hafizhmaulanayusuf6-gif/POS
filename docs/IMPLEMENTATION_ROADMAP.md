@@ -18,16 +18,20 @@
 
 ---
 
-## Phase 2 : Supabase Database, RLS, Storage & Checkout RPC (Next)
-- [ ] Write version-controlled SQL migrations in `supabase/migrations/`:
-  - Tables: `profiles`, `categories`, `products`, `members`, `orders`, `order_items`, `inventory_movements`.
-  - Constraints, triggers (`set_updated_at`, `protect_profile_role`, `protect_last_admin`), and indexes.
-  - RLS policies for `admin` and `kasir` across all tables.
-  - `product-images` Storage bucket and policies.
-  - `public.create_sale()` atomic checkout RPC with deterministic `FOR UPDATE` locking and `idempotency_key`.
-  - Admin-only dashboard aggregation RPC (`get_dashboard_summary`) using `Asia/Jakarta` calendar boundaries.
-- [ ] Implement `supabase/functions/manage-users` Edge Function for secure Auth Admin user CRUD.
-- [ ] Write initial admin bootstrap script and database integration tests (including concurrent checkout and idempotency tests).
+## Phase 2 : Supabase Database, RLS, Storage & Checkout RPC (Completed: Artifacts & Static/Unit Validation)
+- [x] Author 10 ordered version-controlled SQL migrations in `supabase/migrations/`:
+  - Tables: `profiles`, `categories`, `products`, `members`, `orders` (with `cashier_id`, `idempotency_key`, `request_fingerprint`), `order_items`, `inventory_movements`.
+  - Auth auto-provisioning trigger (`on_auth_user_created`, enforces `'kasir'` default, ignores client `user_metadata.role`) and email sync trigger.
+  - Role helper functions (`current_user_role`, `is_admin`, `is_staff`) with `SECURITY DEFINER` and `SET search_path = ''`.
+  - Profile protection & concurrent-safe last-admin trigger (`guard_profile_mutations` with `pg_advisory_xact_lock`).
+  - Explicit least-privilege table/column grants and RLS policies across all 7 tables.
+  - `product-images` public-read Storage bucket (2 MB, JPEG/PNG/WEBP) + admin-only write policies on `storage.objects`.
+  - `public.create_sale()` atomic checkout RPC (deterministic `FOR UPDATE` locking, BIGINT overflow guard, cashier-scoped idempotency + SHA-256 fingerprint conflict check, `INV-YYYYMMDD-00001` Asia/Jakarta invoice generation) and `public.adjust_product_stock()` admin stock RPC.
+- [x] Implement `supabase/functions/manage-users/index.ts` Edge Function with JWT + DB admin role verification and server-side service-role isolation.
+- [x] Create `supabase/bootstrap/promote_first_admin.sql`, `supabase/config.toml`, `supabase/seed.sql`, and SQL + concurrency test suites in `supabase/tests/database/`.
+- [x] Add provisional `src/types/database.types.ts`, typed Supabase client, env validation, centralized error translator, and service wrappers (`checkoutService`, `stockService`, `userManagementService`, `storageService`).
+- [x] Document full local setup, bootstrap, testing, and hosted manual configuration in `docs/SUPABASE_SETUP.md`.
+- [ ] **Pending Local Runtime Verification** (requires Docker + Supabase CLI on host): run `supabase start`, `supabase db reset`, execute all 5 SQL test files + `checkout_concurrency.mjs`, test `manage-users` locally, and regenerate `src/types/database.types.ts` via `supabase gen types typescript --local`.
 
 ---
 

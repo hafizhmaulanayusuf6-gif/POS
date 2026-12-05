@@ -52,7 +52,7 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Transaksi',
     icon: ShoppingCart,
     roles: ['admin', 'kasir'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Antarmuka kasir cepat dengan katalog produk, keranjang, pemilihan member aktif, dan checkout atomik.',
     supabaseTargets: ['products (SELECT)', 'members (SELECT aktif)', 'RPC create_sale()'],
     preservedRules: [
@@ -69,7 +69,7 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Transaksi',
     icon: History,
     roles: ['admin'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Daftar seluruh transaksi lengkap dengan pencarian invoice, pelanggan, nama produk, dan cetak struk.',
     supabaseTargets: ['orders', 'order_items', 'members', 'profiles'],
     preservedRules: [
@@ -85,7 +85,7 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Master Data',
     icon: Package,
     roles: ['admin'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Pengelolaan katalog produk, harga jual integer IDR, stok, kategori, dan gambar via Supabase Storage.',
     supabaseTargets: ['products', 'categories', 'inventory_movements', 'Storage: product-images'],
     preservedRules: [
@@ -101,7 +101,7 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Master Data',
     icon: Tag,
     roles: ['admin'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Pengelolaan kategori produk dengan nama unik dan perlindungan hapus saat masih digunakan.',
     supabaseTargets: ['categories', 'products'],
     preservedRules: [
@@ -117,7 +117,7 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'Master Data',
     icon: Users,
     roles: ['admin'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Data pelanggan terdaftar dengan status aktif/nonaktif dan riwayat keterkaitan transaksi.',
     supabaseTargets: ['members', 'orders'],
     preservedRules: [
@@ -143,13 +143,13 @@ export const NAV_ITEMS: NavItem[] = [
   },
   {
     id: 'report-transactions',
-    label: 'Laporan Transaksi',
-    shortLabel: 'Lap. Transaksi',
-    path: '/reports/transactions',
+    label: 'Laporan Penjualan',
+    shortLabel: 'Lap. Penjualan',
+    path: '/reports',
     group: 'Laporan',
     icon: BarChart3,
     roles: ['admin'],
-    status: 'phase3',
+    status: 'ready',
     description: 'Rekap transaksi berdasarkan rentang tanggal dan pencarian dengan ekspor Excel (.xlsx) dan CSV.',
     supabaseTargets: ['orders', 'order_items', 'ExcelJS'],
     preservedRules: [

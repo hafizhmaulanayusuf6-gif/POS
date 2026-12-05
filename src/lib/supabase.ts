@@ -1,22 +1,30 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { appEnv } from '@/lib/env';
+import { AppError } from '@/lib/errors';
+import type { Database } from '@/types/database.types';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+export type TypedSupabaseClient = SupabaseClient<Database>;
 
-export const isSupabaseConfigured = Boolean(
-  supabaseUrl &&
-    supabaseAnonKey &&
-    !supabaseUrl.includes('your-project-ref') &&
-    !supabaseAnonKey.includes('your-supabase-anon-key'),
-);
+export const isSupabaseConfigured = appEnv.isSupabaseConfigured;
 
-// shortcut: client is null until Phase 2 .env is provisioned, replace with strict non-null guard when Auth launches in Phase 3.
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl!, supabaseAnonKey!, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: false,
-      },
-    })
-  : null;
+// shortcut: client remains null in Phase 1/2 preview when .env is unconfigured; Phase 3 services call getSupabaseClient().
+export const supabase: TypedSupabaseClient | null =
+  appEnv.supabaseUrl && appEnv.supabaseAnonKey
+    ? createClient<Database>(appEnv.supabaseUrl, appEnv.supabaseAnonKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: false,
+        },
+      })
+    : null;
+
+export function getSupabaseClient(): TypedSupabaseClient {
+  if (!supabase) {
+    throw new AppError(
+      'SUPABASE_NOT_CONFIGURED',
+      'Koneksi Supabase belum dikonfigurasi. Lengkapi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY di .env.',
+    );
+  }
+  return supabase;
+}

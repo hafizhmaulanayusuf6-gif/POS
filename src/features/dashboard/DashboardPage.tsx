@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import {
-  AlertTriangle,
   CalendarDays,
   FileBarChart2,
   Package,
@@ -15,30 +14,19 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DashboardSkeleton } from '@/features/dashboard/DashboardSkeleton';
 import { OutOfStockCard } from '@/features/dashboard/OutOfStockCard';
-import { EMPTY_DASHBOARD_DATA, PREVIEW_DASHBOARD_DATA } from '@/features/dashboard/previewData';
 import { RecentOrdersCard } from '@/features/dashboard/RecentOrdersCard';
 import { SalesChartCard } from '@/features/dashboard/SalesChartCard';
 import { TopProductsCard } from '@/features/dashboard/TopProductsCard';
+import { useDashboardSummaryQuery } from '@/features/reports/useReports';
 import { formatIdr, formatJakartaFullDate, formatNumber } from '@/lib/format';
-import { useUiStore } from '@/stores/uiStore';
-import type { UiPreviewState } from '@/types/domain';
-
-const VIEW_STATES: Array<{ value: UiPreviewState; label: string }> = [
-  { value: 'preview', label: 'Data Pratinjau' },
-  { value: 'loading', label: 'Memuat' },
-  { value: 'empty', label: 'Kosong' },
-  { value: 'error', label: 'Gagal Muat' },
-];
 
 export function DashboardPage() {
-  const viewState = useUiStore((state) => state.dashboardViewState);
-  const setViewState = useUiStore((state) => state.setDashboardViewState);
-  const addToast = useUiStore((state) => state.addToast);
-
+  const dashboardQuery = useDashboardSummaryQuery();
   const todayLabel = formatJakartaFullDate(new Date());
-  const data = viewState === 'empty' ? EMPTY_DASHBOARD_DATA : PREVIEW_DASHBOARD_DATA;
+
+  const data = dashboardQuery.data;
   const averageOrder =
-    data.todayTransactions > 0 ? Math.round(data.todaySales / data.todayTransactions) : 0;
+    data && data.todayTransactions > 0 ? Math.round(data.todaySales / data.todayTransactions) : 0;
 
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
@@ -54,9 +42,9 @@ export function DashboardPage() {
         actions={
           <>
             <Button asChild variant="outline" size="md">
-              <Link to="/reports/transactions">
+              <Link to="/reports">
                 <FileBarChart2 className="size-4" aria-hidden="true" />
-                <span>Laporan Transaksi</span>
+                <span>Laporan Penjualan</span>
               </Link>
             </Button>
             <Button asChild variant="primary" size="md">
@@ -69,76 +57,41 @@ export function DashboardPage() {
         }
       />
 
-      {/* Explicit Phase 1 Preview Disclosure + Interactive UI State Verification Controls */}
-      <section
-        aria-label="Status pratinjau antarmuka"
-        className="flex flex-col gap-3 rounded-xl border border-warning-border bg-warning-soft/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-      >
-        <div className="flex items-start gap-2.5 min-w-0">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-          <p className="text-xs sm:text-sm text-ink leading-snug">
-            <span className="font-semibold text-warning">Pratinjau UI Fase 1:</span>{' '}
-            Angka di halaman ini adalah data contoh sementara sebelum integrasi database Supabase pada Fase 2 dan Fase 3.
-          </p>
-        </div>
-
-        <div
-          role="group"
-          aria-label="Uji kondisi tampilan dashboard"
-          className="flex flex-wrap items-center gap-1 shrink-0"
-        >
-          {VIEW_STATES.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              onClick={() => setViewState(item.value)}
-              aria-pressed={viewState === item.value}
-              className={`min-h-[36px] rounded-md px-2.5 text-xs font-medium transition-colors ${
-                viewState === item.value
-                  ? 'bg-ink text-white'
-                  : 'border border-warning-border/80 bg-surface text-ink hover:bg-surface-subtle'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {viewState === 'loading' ? (
+      {dashboardQuery.isLoading ? (
         <DashboardSkeleton />
-      ) : viewState === 'error' ? (
+      ) : dashboardQuery.isError || !data ? (
         <StateCard
           variant="error"
           title="Ringkasan toko gagal dimuat"
-          description="Koneksi ke layanan data tidak merespons. Periksa koneksi jaringan atau coba muat ulang ringkasan dashboard."
+          description={
+            dashboardQuery.error instanceof Error
+              ? dashboardQuery.error.message
+              : 'Koneksi ke layanan data tidak merespons. Periksa koneksi jaringan atau coba muat ulang ringkasan dashboard.'
+          }
           actionLabel="Coba Lagi"
-          onAction={() => {
-            setViewState('preview');
-            addToast({
-              title: 'Data pratinjau dimuat ulang',
-              description: 'Ringkasan dashboard kembali ditampilkan.',
-              variant: 'success',
-            });
-          }}
+          onAction={() => void dashboardQuery.refetch()}
         />
       ) : (
         <>
-          {/* Focal Operational Pulse (Asymmetric 7/5 layout, not 4 identical stat cards) */}
-          <section aria-label="Ringkasan operasional hari ini" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Focal Operational Pulse (Asymmetric 7/5 layout) */}
+          <section
+            aria-label="Ringkasan operasional hari ini"
+            className="grid grid-cols-1 gap-4 lg:grid-cols-12"
+          >
             <Card className="lg:col-span-7 flex flex-col justify-between p-5 sm:p-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-semibold tracking-[0.02em] text-ink-muted uppercase">
                     Omzet Hari Ini
                   </p>
-                  <Badge variant="accent">Contoh Sementara</Badge>
+                  <Badge variant="accent">Hari Ini (WIB)</Badge>
                 </div>
                 <p className="mt-2 font-mono text-[clamp(1.75rem,3vw,2.25rem)] font-bold tracking-[-0.02em] text-ink tabular-nums leading-none">
                   {formatIdr(data.todaySales)}
                 </p>
                 <p className="mt-2 text-xs text-ink-muted">
-                  Total nilai penjualan dari seluruh transaksi hari ini (bukan total uang tunai diterima).
+                  Total nilai penjualan dari seluruh transaksi hari ini (bukan total uang tunai
+                  diterima).
                 </p>
               </div>
 
@@ -159,7 +112,7 @@ export function DashboardPage() {
               </dl>
             </Card>
 
-            {/* Unified Master Data & Inventory Status Rail (3-col strip on tablet, vertical rail on desktop) */}
+            {/* Master Data & Inventory Status Rail */}
             <Card className="lg:col-span-5 grid grid-cols-1 divide-y divide-border md:grid-cols-3 md:divide-x md:divide-y-0 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
               <div className="flex items-center justify-between gap-3 px-5 py-4">
                 <div className="flex items-center gap-3 min-w-0">
@@ -209,15 +162,21 @@ export function DashboardPage() {
                     </p>
                   </div>
                 </div>
-                <Badge variant={data.outOfStockCount > 0 ? 'danger' : 'success'} className="font-mono text-sm px-2.5 py-1">
+                <Badge
+                  variant={data.outOfStockCount > 0 ? 'danger' : 'success'}
+                  className="font-mono text-sm px-2.5 py-1"
+                >
                   {formatNumber(data.outOfStockCount)}
                 </Badge>
               </div>
             </Card>
           </section>
 
-          {/* Analytical & Urgent Alert Row (8 / 4 on desktop, stacked on mobile/tablet) */}
-          <section aria-label="Grafik penjualan dan peringatan stok" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Analytical & Urgent Alert Row */}
+          <section
+            aria-label="Grafik penjualan dan peringatan stok"
+            className="grid grid-cols-1 gap-4 lg:grid-cols-12"
+          >
             <div className="lg:col-span-8 min-w-0">
               <SalesChartCard dailySales={data.dailySales} />
             </div>
@@ -229,8 +188,11 @@ export function DashboardPage() {
             </div>
           </section>
 
-          {/* Recent Transactions & Top Products Row (8 / 4 on desktop for spacious table columns) */}
-          <section aria-label="Transaksi terbaru dan produk terlaris" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Recent Transactions & Top Products Row */}
+          <section
+            aria-label="Transaksi terbaru dan produk terlaris"
+            className="grid grid-cols-1 gap-4 lg:grid-cols-12"
+          >
             <div className="lg:col-span-8 min-w-0">
               <RecentOrdersCard orders={data.recentOrders} />
             </div>

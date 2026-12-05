@@ -1,5 +1,5 @@
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Database, Menu, ShieldCheck, UserCheck } from 'lucide-react';
+import { ChevronDown, ChevronRight, LogOut, Menu } from 'lucide-react';
 import { getNavItemByPath } from '@/app/navigation';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -10,15 +10,20 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { isSupabaseConfigured } from '@/lib/supabase';
+import { useAuth } from '@/features/auth/useAuth';
 import { useUiStore } from '@/stores/uiStore';
-import type { UserRole } from '@/types/domain';
+
+function getUserInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ZM';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
 
 export function Topbar() {
   const location = useLocation();
   const navigate = useNavigate();
-  const previewRole = useUiStore((state) => state.previewRole);
-  const setPreviewRole = useUiStore((state) => state.setPreviewRole);
+  const { profile, signOut, isSigningOut } = useAuth();
   const setMobileDrawerOpen = useUiStore((state) => state.setMobileDrawerOpen);
   const addToast = useUiStore((state) => state.addToast);
 
@@ -26,21 +31,27 @@ export function Topbar() {
   const pageTitle = currentNav?.label ?? 'ZieMarket';
   const groupTitle = currentNav?.group;
 
-  function handleRoleChange(nextRole: UserRole) {
-    if (nextRole === previewRole) return;
-    setPreviewRole(nextRole);
-    addToast({
-      title: `Mode pratinjau diubah ke ${nextRole === 'admin' ? 'Admin' : 'Kasir'}`,
-      description:
-        nextRole === 'kasir'
-          ? 'Navigasi disesuaikan dengan hak akses Kasir (hanya Kasir / POS).'
-          : 'Navigasi lengkap Admin diaktifkan kembali.',
-      variant: 'info',
-    });
-    if (nextRole === 'kasir' && location.pathname !== '/cashier') {
-      navigate('/cashier');
-    } else if (nextRole === 'admin' && location.pathname === '/cashier') {
-      navigate('/');
+  const displayName = profile?.name ?? 'Pengguna';
+  const displayEmail = profile?.email ?? '';
+  const roleLabel = profile?.role === 'admin' ? 'Administrator' : 'Kasir';
+  const badgeLabel = profile?.role === 'admin' ? 'Admin' : 'Kasir';
+  const initials = getUserInitials(displayName);
+
+  async function handleSignOut() {
+    try {
+      await signOut();
+      addToast({
+        title: 'Berhasil keluar',
+        description: 'Sesi Anda telah diakhiri dengan aman.',
+        variant: 'info',
+      });
+      navigate('/login', { replace: true });
+    } catch {
+      addToast({
+        title: 'Gagal keluar dari sesi',
+        description: 'Silakan coba lagi beberapa saat.',
+        variant: 'danger',
+      });
     }
   }
 
@@ -73,64 +84,49 @@ export function Topbar() {
       </div>
 
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-        <button
-          type="button"
-          onClick={() =>
-            addToast({
-              title: isSupabaseConfigured ? 'Konfigurasi Supabase terdeteksi' : 'Mode Pratinjau UI (Fase 1)',
-              description: isSupabaseConfigured
-                ? 'Variabel lingkungan Supabase tersedia. Integrasi query langsung dimulai pada Fase 2 dan Fase 3.'
-                : 'Koneksi Supabase akan diaktifkan setelah migrasi database dan RLS selesai pada Fase 2.',
-              variant: isSupabaseConfigured ? 'success' : 'warning',
-            })
-          }
-          className="hidden md:inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border bg-canvas px-2.5 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-subtle hover:text-ink"
-        >
-          <Database className="size-3.5 text-accent" aria-hidden="true" />
-          <span>{isSupabaseConfigured ? 'Supabase Siap' : 'Pratinjau Fase 1'}</span>
-        </button>
-
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label="Menu akun dan pratinjau peran"
+              aria-label="Menu akun pengguna"
               className="inline-flex min-h-[44px] sm:min-h-[40px] items-center gap-2 rounded-lg border border-border bg-surface px-2.5 text-left transition-colors hover:bg-surface-subtle"
             >
               <span
                 aria-hidden="true"
                 className="flex size-7 shrink-0 items-center justify-center rounded-md bg-accent-soft text-xs font-bold text-accent"
               >
-                {previewRole === 'admin' ? 'AD' : 'KS'}
+                {initials}
               </span>
-              <span className="hidden sm:flex flex-col leading-tight">
-                <span className="text-xs font-semibold text-ink">
-                  {previewRole === 'admin' ? 'Admin Toko' : 'Kasir Counter'}
-                </span>
-                <span className="text-[11px] text-ink-muted">Pratinjau peran</span>
+              <span className="hidden sm:flex max-w-[160px] flex-col leading-tight">
+                <span className="truncate text-xs font-semibold text-ink">{displayName}</span>
+                <span className="truncate text-[11px] text-ink-muted">{roleLabel}</span>
               </span>
               <ChevronDown className="size-3.5 text-ink-muted" aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
 
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" className="w-60">
             <DropdownMenuLabel>
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-ink">Pratinjau Hak Akses</span>
-                <Badge variant="accent">{previewRole === 'admin' ? 'Admin' : 'Kasir'}</Badge>
+                <span className="truncate font-semibold text-ink">{displayName}</span>
+                <Badge variant="accent">{badgeLabel}</Badge>
               </div>
-              <p className="mt-1 text-[11px] font-normal text-ink-muted">
-                Autentikasi Supabase Auth diaktifkan pada Fase 3.
-              </p>
+              {displayEmail && (
+                <p className="mt-1 truncate text-[11px] font-normal text-ink-muted">
+                  {displayEmail}
+                </p>
+              )}
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => handleRoleChange('admin')}>
-              <ShieldCheck className="size-4 text-accent" aria-hidden="true" />
-              <span>Lihat sebagai Admin</span>
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => handleRoleChange('kasir')}>
-              <UserCheck className="size-4 text-ink-muted" aria-hidden="true" />
-              <span>Lihat sebagai Kasir</span>
+            <DropdownMenuItem
+              disabled={isSigningOut}
+              onSelect={() => {
+                void handleSignOut();
+              }}
+              className="text-danger focus:bg-danger-soft focus:text-danger"
+            >
+              <LogOut className="size-4" aria-hidden="true" />
+              <span>{isSigningOut ? 'Keluar...' : 'Keluar'}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

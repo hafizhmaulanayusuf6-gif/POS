@@ -3,7 +3,6 @@ import { MobileBottomNav } from '@/components/layout/MobileBottomNav';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { Topbar } from '@/components/layout/Topbar';
-import { ToastViewport } from '@/components/ui/toast';
 
 export function AppShell() {
   return (
@@ -30,7 +29,6 @@ export function AppShell() {
       </div>
 
       <MobileBottomNav />
-      <ToastViewport />
     </div>
   );
 }

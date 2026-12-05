@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { getNavItemsForRole, NAV_GROUPS } from '@/app/navigation';
 import { BrandMark } from '@/components/layout/BrandMark';
+import { useAuth } from '@/features/auth/useAuth';
 import { useUiStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
@@ -11,8 +12,8 @@ interface NavListProps {
 }
 
 export function NavigationList({ collapsed = false, onNavigate }: NavListProps) {
-  const previewRole = useUiStore((state) => state.previewRole);
-  const items = getNavItemsForRole(previewRole);
+  const { profile } = useAuth();
+  const items = profile ? getNavItemsForRole(profile.role) : [];
 
   return (
     <nav aria-label="Navigasi utama" className="flex-1 overflow-y-auto px-3 py-4">
